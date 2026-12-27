@@ -1,0 +1,206 @@
+import os
+import sys
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import json
+import csv
+
+import pytest
+
+pytest.importorskip("pyqtgraph")
+
+from mc3000_protocol import SlotData, SlotSettings, STATUS_CODES, ERROR_CODES
+from mc3000_graphs import SlotDataHistory, write_csv_file, write_session_export
+from mc3000_backup import slot_settings_to_dict
+
+
+def make(status, cap=100, ir=12, t=10):
+    return SlotData(
+        slot_number=0,
+        battery_type=0,
+        battery_type_name="LiIon",
+        operation_mode=1,
+        operation_mode_name="Refresh",
+        work_time_seconds=t,
+        status=status,
+        status_name="x",
+        voltage_mv=4000,
+        current_ma=1000,
+        capacity_mah=cap,
+        temperature_c=25.0,
+        internal_temp_c=30.0,
+        is_error=False,
+        error_code=None,
+        internal_resistance_mohm=ir,
+        energy_mwh=1500,
+        power_mw=4000,
+        average_voltage_mv=3900,
+    )
+
+
+def make_settings(slot_number):
+    """A SlotSettings instance with every field slot_settings_to_dict uses."""
+    return SlotSettings(
+        slot_number=slot_number,
+        is_busy=False,
+        battery_type=0,
+        operation_mode=1,
+        capacity_mah=2000,
+        charge_current_ma=500,
+        discharge_current_ma=300,
+        discharge_cut_voltage_mv=1000,
+        charge_end_voltage_mv=4200,
+        charge_end_current_ma=100,
+        discharge_reduce_current_ma=100,
+        num_cycles=1,
+        charge_resting_min=10,
+        cycle_mode=0,
+        peak_sense_mv=5,
+        trickle_current_ma=50,
+        restart_voltage_mv=0,
+        cut_temperature_c=45,
+        cut_time_min=0,
+    )
+
+
+def filled_history(n, status=1):
+    h = SlotDataHistory()
+    for i in range(n):
+        h.add_data(make(status, cap=100 + i, t=i))
+    return h
+
+
+def test_single_csv_format(tmp_path):
+    histories = [
+        filled_history(3),
+        filled_history(0),
+        filled_history(2),
+        filled_history(0),
+    ]
+    path = tmp_path / "out.csv"
+    rows = write_csv_file(str(path), histories)
+    assert rows == 5
+    lines = path.read_text().strip().splitlines()
+    assert (
+        lines[0] == "slot,timestamp,elapsed_s,work_time_s,status,voltage_v,"
+        "current_a,capacity_mah,energy_wh,power_w,battery_temp_c,"
+        "charger_temp_c,resistance_mohm,avg_voltage_v"
+    )
+    assert len(lines) == 6  # header + 5 rows
+    assert lines[1].startswith("1,")
+    assert lines[4].startswith("3,")
+
+
+def test_session_export(tmp_path):
+    histories = [
+        filled_history(3),
+        filled_history(0),
+        filled_history(2),
+        filled_history(0),
+    ]
+    settings = [make_settings(0), None, None, None]
+    profiles = [None, None, "LiIon 21700 Test", None]
+    info = {
+        "settings": settings,
+        "profile_names": profiles,
+        "device": {"transport": "usb", "firmware_version": "1.27"},
+    }
+    out = tmp_path / "session"
+    metadata = write_session_export(str(out), histories, info)
+
+    # Only non-empty slots get a CSV file
+    assert sorted(p.name for p in out.iterdir()) == [
+        "metadata.json",
+        "slot-1.csv",
+        "slot-3.csv",
+    ]
+
+    # slots is an object keyed by slot number, only used slots
+    assert set(metadata["slots"].keys()) == {"1", "3"}
+    assert metadata["format_version"] == 1
+    assert metadata["device"] == {"transport": "usb", "firmware_version": "1.27"}
+    assert metadata["exported_at"]
+
+    # Status legend covers all CSV status values (decimal keys)
+    expected = {
+        str(code): name for code, name in {**STATUS_CODES, **ERROR_CODES}.items()
+    }
+    assert metadata["status_codes"] == expected
+    assert metadata["status_codes"]["0"] == "Standby"
+    assert metadata["status_codes"]["135"] == "Time Cut"
+
+    # started_at is the earliest first_timestamp
+    assert metadata["started_at"] == min(
+        v["first_timestamp"] for v in metadata["slots"].values()
+    )
+
+    # Per-slot metadata: rows, profile name, settings
+    slot1 = metadata["slots"]["1"]
+    assert slot1["file"] == "slot-1.csv"
+    assert slot1["rows"] == 3
+    assert slot1["settings"] == slot_settings_to_dict(settings[0])
+    assert slot1["profile_name"] is None
+    slot3 = metadata["slots"]["3"]
+    assert slot3["rows"] == 2
+    assert slot3["settings"] is None
+    assert slot3["profile_name"] == "LiIon 21700 Test"
+
+    # Row counts match the written CSV files (header + rows)
+    with open(out / "slot-1.csv", newline="") as f:
+        assert len(list(csv.reader(f))) == 4
+    with open(out / "slot-3.csv", newline="") as f:
+        assert len(list(csv.reader(f))) == 3
+
+    # Same column format as the single CSV export
+    header = (out / "slot-1.csv").read_text().splitlines()[0]
+    single = tmp_path / "single.csv"
+    write_csv_file(str(single), histories)
+    assert header == single.read_text().splitlines()[0]
+
+
+def test_session_export_without_info(tmp_path):
+    histories = [
+        filled_history(1),
+        filled_history(0),
+        filled_history(0),
+        filled_history(0),
+    ]
+    out = tmp_path / "session"
+    metadata = write_session_export(str(out), histories)
+    slot1 = metadata["slots"]["1"]
+    assert slot1["settings"] is None
+    assert slot1["profile_name"] is None
+    assert metadata["device"] is None
+    assert metadata["started_at"] is not None
+
+
+def test_session_export_refuses_non_empty_dir(tmp_path):
+    out = tmp_path / "session"
+    out.mkdir()
+    (out / "junk.txt").write_text("x")
+    histories = [
+        filled_history(1),
+        filled_history(0),
+        filled_history(0),
+        filled_history(0),
+    ]
+    with pytest.raises(FileExistsError):
+        write_session_export(str(out), histories)
+    # Nothing was written into the occupied folder
+    assert [p.name for p in out.iterdir()] == ["junk.txt"]
+
+
+def test_session_export_metadata_is_valid_json(tmp_path):
+    histories = [
+        filled_history(2),
+        filled_history(0),
+        filled_history(0),
+        filled_history(0),
+    ]
+    out = tmp_path / "session"
+    write_session_export(str(out), histories)
+    with open(out / "metadata.json") as f:
+        data = json.load(f)
+    assert data["slots"]["1"]["file"] == "slot-1.csv"

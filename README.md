@@ -19,6 +19,9 @@ Cross-platform Python GUI for monitoring and controlling the SKYRC MC3000 batter
   on a new program) and **CSV export** of all slots.
 - **Start preview**: "Start" shows what each slot will do and resets
   finished slots automatically (stop, then start).
+- **Session export**: "Export..." writes a session folder - one CSV per used
+  slot plus a `metadata.json` with the per-slot charger settings, profile
+  names and device info - next to the classic single-file CSV.
 - **Configure dialog**: unread slots are flagged, restart voltage "OFF" is
   shown, device values are no longer clamped by the spin box ranges,
   settings not used by the selected chemistry/mode are greyed out.
@@ -90,6 +93,22 @@ Or run directly from source:
 ```bash
 python main.py
 ```
+
+### Export Recorded Data
+
+The graphs panel has an "Export..." button with two modes:
+
+- **Session CSV+JSON** (default): creates a folder (default name
+  `mc3000_YYYY-MM-DD_HHMM`) with one CSV file per recorded slot
+  (`slot-1.csv` ... `slot-4.csv`, same format as the single CSV) and a
+  `metadata.json` holding the charger settings of every recorded slot
+  (as last read from the device), the profile name each slot was configured
+  from, the session start/export timestamps, device and firmware info, and
+  the per-slot file names and row counts. Slots whose settings were never
+  read get `null` there. A `status_codes` legend explains the numeric
+  `status` column of the CSV files (charging, discharging, ... and error
+  codes from 128 up).
+- **Single CSV**: the previous behavior - one file with all slots.
 
 ### Command-line Tools
 

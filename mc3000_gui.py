@@ -46,7 +46,7 @@ from PySide6.QtCore import Qt, QTimer, Signal, QThread, Slot
 from PySide6.QtGui import QFont, QPalette, QColor
 
 from mc3000_usb import MC3000USB, MC3000USBError, MC3000PermissionError
-from mc3000_protocol import SlotData, STATUS_CODES
+from mc3000_protocol import SlotData, SlotSettings, STATUS_CODES
 from mc3000_start import plan_start, ACTIVE, EMPTY_SLOT_MV
 from mc3000_theme import ThemeManager, THEME_MODES, THEME_LABELS
 
@@ -661,6 +661,11 @@ class MainWindow(QMainWindow):
         # USB polling runs in a worker thread (like BLE)
         self.usb_poll_worker: Optional[USBPollWorker] = None
         self._usb_slot_cache: List[Optional[SlotData]] = [None] * 4
+        # Last known slot settings (from start preview / config dialog) and
+        # the profile name each slot was configured from; used by the
+        # session export (see _session_info).
+        self._slot_settings: List[Optional[SlotSettings]] = [None] * 4
+        self._slot_profiles: List[Optional[str]] = [None] * 4
 
         self.theme = ThemeManager(QApplication.instance())
         self._setup_ui()
@@ -777,7 +782,8 @@ class MainWindow(QMainWindow):
         # Graph widget (if available)
         self.graph_widget = None
         if GRAPHS_AVAILABLE:
-            self.graph_widget = GraphTabWidget()
+            self.graph_widget = GraphTabWidget(
+                session_info_provider=self._session_info)
             self.graph_widget.setMinimumHeight(200)
             self.splitter.addWidget(self.graph_widget)
             # Set initial splitter sizes (slots:graphs = 2:3)
@@ -814,6 +820,22 @@ class MainWindow(QMainWindow):
             return self.mc3000.is_connected()
         return False
 
+    def _session_info(self) -> dict:
+        """Context for the session export: cached slot settings, profile
+        names and device information."""
+        device = None
+        if self._is_connected():
+            device = {
+                "transport": self.transport_type,
+                "firmware_version": self.mc3000.firmware_version()
+                if self.mc3000 else None,
+            }
+        return {
+            "settings": self._slot_settings,
+            "profile_names": self._slot_profiles,
+            "device": device,
+        }
+
     def _on_config_clicked(self):
         """Open the slot configuration dialog."""
         if CONFIG_AVAILABLE and self._is_connected():
@@ -821,6 +843,11 @@ class MainWindow(QMainWindow):
             if self.transport_type == TRANSPORT_USB:
                 dialog = SlotConfigDialog(self.mc3000, self)
                 dialog.exec()
+                for i in range(4):
+                    if dialog.slot_settings[i] is not None:
+                        self._slot_settings[i] = dialog.slot_settings[i]
+                    if dialog.profile_names[i] is not None:
+                        self._slot_profiles[i] = dialog.profile_names[i]
             else:
                 QMessageBox.information(
                     self,
@@ -864,6 +891,8 @@ class MainWindow(QMainWindow):
                 if d is not None and d.status not in ACTIVE and d.voltage_mv >= EMPTY_SLOT_MV:
                     try:
                         settings[i] = self.mc3000.get_slot_settings(i, tries=1)
+                        if settings[i] is not None:
+                            self._slot_settings[i] = settings[i]
                     except Exception:
                         settings[i] = None
         finally:

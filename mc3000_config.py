@@ -222,6 +222,9 @@ class SlotConfigWidget(QWidget):
     def __init__(self, slot_number: int, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.slot_number = slot_number
+        # Optional callback: called with the profile name when a profile is
+        # applied to this slot via the combo box.
+        self.on_profile_applied = None
         self.config = SlotConfig(slot_number=slot_number)
         self._setup_ui()
         self._connect_signals()
@@ -675,6 +678,8 @@ class SlotConfigWidget(QWidget):
         config = pm.profile_to_config(profile_name, self.slot_number)
         if config:
             self.set_config(config)
+            if self.on_profile_applied:
+                self.on_profile_applied(profile_name)
         # Reset combo to "Select Profile" after applying
         self.profile_combo.blockSignals(True)
         self.profile_combo.setCurrentIndex(0)
@@ -692,6 +697,11 @@ class SlotConfigDialog(QDialog):
         self.setMinimumSize(580, 730)
         self.resize(620, 785)
         self._slot_read_ok = [False] * 4
+        # Last settings read from the charger (None until a read succeeds)
+        # and the profile name each slot was configured from (None if not
+        # from a profile). Read by MainWindow after the dialog closes.
+        self.slot_settings: List[Optional[SlotSettings]] = [None] * 4
+        self.profile_names: List[Optional[str]] = [None] * 4
         self._setup_ui()
         self._read_all_configs(show_message=False)
 
@@ -704,6 +714,8 @@ class SlotConfigDialog(QDialog):
 
         for i in range(4):
             widget = SlotConfigWidget(i)
+            widget.on_profile_applied = \
+                lambda name, i=i: self._record_profile(i, name)
             self.slot_widgets.append(widget)
             self.tab_widget.addTab(widget, f"Slot {i + 1}")
 
@@ -913,6 +925,7 @@ class SlotConfigDialog(QDialog):
                 settings = self.mc3000.get_slot_settings(i, tries=1 if failures else 2)
                 if settings:
                     self.slot_widgets[i].set_from_slot_settings(settings)
+                    self.slot_settings[i] = settings
                     ok = True
             except Exception:
                 pass  # Continue with other slots
@@ -972,6 +985,11 @@ class SlotConfigDialog(QDialog):
                 config = self.profile_manager.profile_to_config(profile_name, current_slot)
                 if config:
                     self.slot_widgets[current_slot].set_config(config)
+                    self._record_profile(current_slot, profile_name)
+
+    def _record_profile(self, slot: int, profile_name: Optional[str]) -> None:
+        """Remember which profile was last applied to a slot."""
+        self.profile_names[slot] = profile_name
 
     def _save_profile(self):
         """Save current slot configuration as a profile."""
