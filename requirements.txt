@@ -1,4 +1,5 @@
-PySide6>=6.10.1
-hid>=1.0.8
-pyqtgraph>=0.14.0
-numpy>=2.4.1
+PySide6>=6.9.1
+hid==1.0.4
+pyqtgraph>=0.13.0
+numpy>=2.0.0
+bleak>=1.1.1
