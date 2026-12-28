@@ -246,6 +246,31 @@ class USBPollWorker(QThread):
                 time.sleep(min(remaining, 0.1))
 
 
+class SlotSettingsWorker(QThread):
+    """Reads the settings of all four slots in the background.
+
+    The session export stores the charger settings per slot; they are read
+    right after connecting so an export always has them, without the user
+    having to open the Configure dialog first. USB access is serialised by
+    the lock inside MC3000USB, so this is safe next to the poll worker.
+    """
+
+    settings_ready = Signal(list)  # List[Optional[SlotSettings]], len 4
+
+    def __init__(self, usb: MC3000USB, parent=None):
+        super().__init__(parent)
+        self._usb = usb
+
+    def run(self):
+        from mc3000_config import read_slot_settings_all
+        try:
+            result = read_slot_settings_all(self._usb)
+        except Exception as e:  # never let the thread die silently
+            logger.error(f"Slot settings read failed: {e}")
+            result = [None] * 4
+        self.settings_ready.emit(result)
+
+
 class DeviceSelectionDialog(QDialog):
     """Dialog for selecting USB or BLE device connection."""
 
@@ -661,6 +686,8 @@ class MainWindow(QMainWindow):
         # USB polling runs in a worker thread (like BLE)
         self.usb_poll_worker: Optional[USBPollWorker] = None
         self._usb_slot_cache: List[Optional[SlotData]] = [None] * 4
+        # Background read of all slot settings right after connecting
+        self._settings_worker: Optional[SlotSettingsWorker] = None
         # Last known slot settings (from start preview / config dialog) and
         # the profile name each slot was configured from; used by the
         # session export (see _session_info).
@@ -827,7 +854,7 @@ class MainWindow(QMainWindow):
         if self._is_connected():
             device = {
                 "transport": self.transport_type,
-                "firmware_version": self.mc3000.firmware_version()
+                "firmware_version": self.mc3000.firmware_version
                 if self.mc3000 else None,
             }
         return {
@@ -989,6 +1016,10 @@ class MainWindow(QMainWindow):
 
             # Start polling in background thread
             self._start_usb_worker()
+            # Read the slot settings for the session export (fresh device:
+            # drop settings that may belong to a previous charger)
+            self._slot_settings = [None] * 4
+            self._start_settings_worker()
 
         except MC3000PermissionError as e:
             msg = QMessageBox(self)
@@ -1093,6 +1124,25 @@ class MainWindow(QMainWindow):
         self.usb_poll_worker.response_restored.connect(self._on_usb_response_restored)
         self.usb_poll_worker.poll_error.connect(self._on_usb_poll_error)
         self.usb_poll_worker.start()
+
+    def _start_settings_worker(self):
+        """Read all slot settings in the background for the export metadata."""
+        if self._settings_worker is not None and self._settings_worker.isRunning():
+            return
+        self._settings_worker = SlotSettingsWorker(self.mc3000)
+        self._settings_worker.settings_ready.connect(self._on_slot_settings_read)
+        self._settings_worker.start()
+
+    def _on_slot_settings_read(self, settings: list) -> None:
+        """Store the settings read after connecting; report read failures."""
+        self._slot_settings = list(settings)
+        read_count = sum(1 for s in settings if s is not None)
+        if read_count == 4:
+            self.status_bar.showMessage("Slot settings loaded (4/4)")
+        else:
+            self.status_bar.showMessage(
+                f"Slot settings: {read_count}/4 slots read - the export metadata "
+                "will contain null for unread slots")
 
     def _stop_usb_worker(self):
         if self.usb_poll_worker is not None:

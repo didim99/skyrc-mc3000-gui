@@ -62,6 +62,28 @@ def restart_voltage_is_off(battery_type: int, mv: int) -> bool:
     return not (rng[0] <= mv <= rng[1])
 
 
+def read_slot_settings_all(usb) -> List[Optional[SlotSettings]]:
+    """Read the settings of all four slots.
+
+    Gives up quickly on silent slots (the charger does not answer USB while
+    the SkyRC app shows live data). Returns a list of four entries, None
+    where a slot could not be read. All USB access is serialised by the
+    lock inside MC3000USB, so this is safe to call from a worker thread.
+    """
+    result: List[Optional[SlotSettings]] = [None] * 4
+    failures = 0
+    for i in range(4):
+        try:
+            settings = usb.get_slot_settings(i, tries=1 if failures else 2)
+            if settings:
+                result[i] = settings
+        except Exception:
+            pass  # Continue with other slots
+        if result[i] is None:
+            failures += 1
+    return result
+
+
 class CycleMode(IntEnum):
     CHARGE_DISCHARGE = 0  # C>D
     CHARGE_DISCHARGE_CHARGE = 1  # C>D>C
@@ -916,21 +938,12 @@ class SlotConfigDialog(QDialog):
 
     def _read_slots(self):
         """Read all four slots; give up quickly when the charger is silent."""
-        failures = 0
-        for i in range(4):
-            ok = False
-            try:
-                # After two silent slots the charger is most likely busy
-                # (SkyRC app live view) - do not keep the GUI waiting.
-                settings = self.mc3000.get_slot_settings(i, tries=1 if failures else 2)
-                if settings:
-                    self.slot_widgets[i].set_from_slot_settings(settings)
-                    self.slot_settings[i] = settings
-                    ok = True
-            except Exception:
-                pass  # Continue with other slots
-            if not ok:
-                failures += 1
+        results = read_slot_settings_all(self.mc3000)
+        for i, settings in enumerate(results):
+            ok = settings is not None
+            if ok:
+                self.slot_widgets[i].set_from_slot_settings(settings)
+                self.slot_settings[i] = settings
             self._slot_read_ok[i] = ok
             self.tab_widget.setTabText(i, f"Slot {i + 1}" if ok else f"Slot {i + 1} (not read)")
 

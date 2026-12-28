@@ -14,6 +14,8 @@ pytest.importorskip("pyqtgraph")
 from mc3000_protocol import SlotData, SlotSettings, STATUS_CODES, ERROR_CODES
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from mc3000_config import read_slot_settings_all
+from mc3000_gui import SlotSettingsWorker
 from mc3000_graphs import (
     SlotDataHistory,
     HistorySnapshot,
@@ -23,6 +25,20 @@ from mc3000_graphs import (
     write_session_export,
 )
 from mc3000_backup import slot_settings_to_dict
+
+
+class FakeUSB:
+    """Stand-in for MC3000USB.get_slot_settings()."""
+
+    def __init__(self, fail_slots=()):
+        self.fail_slots = set(fail_slots)
+        self.calls = []
+
+    def get_slot_settings(self, slot, tries=2):
+        self.calls.append((slot, tries))
+        if slot in self.fail_slots:
+            raise RuntimeError("charger silent")
+        return make_settings(slot)
 
 
 def make(status, cap=100, ir=12, t=10):
@@ -289,3 +305,36 @@ def test_widget_export_runs_async_and_reenables(monkeypatch, tmp_path):
     assert widget.export_mode_combo.isEnabled()
     assert boxes and "done 1" in boxes[0][2]
     assert (out / "metadata.json").exists()
+
+
+def test_read_slot_settings_all():
+    usb = FakeUSB()
+    result = read_slot_settings_all(usb)
+    assert len(result) == 4
+    assert all(s is not None for s in result)
+    assert [s.slot_number for s in result] == [0, 1, 2, 3]
+    # No failures so far: every slot gets the full retry count
+    assert [t for _, t in usb.calls] == [2, 2, 2, 2]
+
+
+def test_read_slot_settings_all_gives_up_quickly():
+    usb = FakeUSB(fail_slots={1, 2})
+    result = read_slot_settings_all(usb)
+    assert result[0] is not None and result[1] is None
+    assert result[2] is None and result[3] is not None
+    # After the first silent slot the remaining slots get a single try
+    assert [t for _, t in usb.calls] == [2, 2, 1, 1]
+
+
+def test_settings_worker_reads_in_background():
+    app = QApplication.instance() or QApplication([])
+    received = []
+    worker = SlotSettingsWorker(FakeUSB(fail_slots={2}))
+    worker.settings_ready.connect(lambda settings: received.append(settings))
+    worker.start()
+    assert worker.wait(5000)
+    for _ in range(50):
+        app.processEvents()
+    assert len(received) == 1
+    result = received[0]
+    assert [s is not None for s in result] == [True, True, False, True]

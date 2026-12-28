@@ -108,6 +108,10 @@ The graphs panel has an "Export..." button with two modes:
   read get `null` there. A `status_codes` legend explains the numeric
   `status` column of the CSV files (charging, discharging, ... and error
   codes from 128 up).
+  The settings of all four slots are read automatically in the background
+  right after connecting, so an export has them even if the Configure
+  dialog was never opened; unread slots (e.g. while the SkyRC app is
+  showing live data) keep `null` and are reported in the status bar.
 - **Single CSV**: the previous behavior - one file with all slots.
 
 The file writing runs in a background thread, so exporting a long session
