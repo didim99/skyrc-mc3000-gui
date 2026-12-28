@@ -110,6 +110,9 @@ The graphs panel has an "Export..." button with two modes:
   codes from 128 up).
 - **Single CSV**: the previous behavior - one file with all slots.
 
+The file writing runs in a background thread, so exporting a long session
+(up to 48 h per slot) does not freeze the window.
+
 ### Command-line Tools
 
 ```bash

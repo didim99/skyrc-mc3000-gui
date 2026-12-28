@@ -12,7 +12,16 @@ import pytest
 pytest.importorskip("pyqtgraph")
 
 from mc3000_protocol import SlotData, SlotSettings, STATUS_CODES, ERROR_CODES
-from mc3000_graphs import SlotDataHistory, write_csv_file, write_session_export
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+from mc3000_graphs import (
+    SlotDataHistory,
+    HistorySnapshot,
+    ExportWorker,
+    GraphTabWidget,
+    write_csv_file,
+    write_session_export,
+)
 from mc3000_backup import slot_settings_to_dict
 
 
@@ -204,3 +213,79 @@ def test_session_export_metadata_is_valid_json(tmp_path):
     with open(out / "metadata.json") as f:
         data = json.load(f)
     assert data["slots"]["1"]["file"] == "slot-1.csv"
+
+
+def test_history_snapshot_is_frozen(tmp_path):
+    h = filled_history(2)
+    snap = HistorySnapshot(h)
+    # Further samples must not change the snapshot
+    h.add_data(make(1, cap=999, t=99))
+    h.add_data(make(1, cap=998, t=100))
+    assert len(snap) == 2
+    assert snap.get_arrays()["capacity"].tolist() == [100, 101]
+    # The writers accept snapshots like live histories (duck typing)
+    rows = write_csv_file(str(tmp_path / "snap.csv"), [snap])
+    assert rows == 2
+
+
+def test_export_worker_writes_in_background(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    delivered = []
+    worker = ExportWorker(
+        lambda: write_csv_file(str(tmp_path / "bg.csv"), [filled_history(3)])
+    )
+    worker.done.connect(lambda result: delivered.append(result))
+    worker.start()
+    assert worker.wait(5000)
+    for _ in range(50):
+        app.processEvents()
+    assert worker.result == 3
+    assert worker.error is None
+    assert delivered == [3]
+
+
+def test_export_worker_reports_failure():
+    app = QApplication.instance() or QApplication([])
+    errors = []
+
+    def boom():
+        raise FileExistsError("folder not empty")
+
+    worker = ExportWorker(boom)
+    worker.failed.connect(lambda message: errors.append(message))
+    worker.start()
+    assert worker.wait(5000)
+    for _ in range(50):
+        app.processEvents()
+    assert worker.result is None
+    assert "folder not empty" in worker.error.args[0]
+    assert errors == ["folder not empty"]
+
+
+def test_widget_export_runs_async_and_reenables(monkeypatch, tmp_path):
+    app = QApplication.instance() or QApplication([])
+    boxes = []
+    monkeypatch.setattr(
+        QMessageBox, "information", staticmethod(lambda *a, **k: boxes.append(a))
+    )
+    monkeypatch.setattr(
+        QMessageBox, "critical", staticmethod(lambda *a, **k: boxes.append(a))
+    )
+    widget = GraphTabWidget()
+    for i in range(2):
+        widget.update_data(0, make(1, t=i))
+    out = tmp_path / "session"
+    widget._start_export(
+        "Export Session",
+        lambda: write_session_export(str(out), widget.histories),
+        lambda metadata: f"done {len(metadata['slots'])}",
+    )
+    assert not widget.export_btn.isEnabled()
+    for _ in range(200):
+        if widget.export_btn.isEnabled():
+            break
+        app.processEvents()
+    assert widget.export_btn.isEnabled()
+    assert widget.export_mode_combo.isEnabled()
+    assert boxes and "done 1" in boxes[0][2]
+    assert (out / "metadata.json").exists()

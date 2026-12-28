@@ -14,7 +14,7 @@ import json
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Optional, Dict, List
+from typing import Optional, Dict, List, Sequence, Union
 
 from PySide6.QtWidgets import (
     QWidget,
@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QMessageBox,
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QThread, Signal
 
 import numpy as np
 import pyqtgraph as pg
@@ -208,6 +208,58 @@ class SlotDataHistory:
         return self._n
 
 
+class HistorySnapshot:
+    """Frozen copy of one slot's history.
+
+    The live history is mutated on the GUI thread while the charger is
+    polling; a snapshot is taken on the GUI thread and handed to the export
+    worker, which can then write files without racing the poll updates.
+    Duck-types SlotDataHistory (get_arrays/len), so the export writers
+    accept both.
+    """
+
+    def __init__(self, history: SlotDataHistory):
+        arrays = history.get_arrays()
+        self._arrays = {k: v.copy() for k, v in arrays.items()}
+        self._n = len(history)
+
+    def get_arrays(self) -> Dict[str, np.ndarray]:
+        return self._arrays
+
+    def __len__(self) -> int:
+        return self._n
+
+
+# Both the live history and a frozen snapshot can be exported
+HistorySource = Union[SlotDataHistory, HistorySnapshot]
+
+
+class ExportWorker(QThread):
+    """Runs an export function in a background thread.
+
+    The function is fully prepared (paths, snapshots, session info) on the
+    GUI thread and only does file I/O here. Emits done(result) or
+    failed(message).
+    """
+
+    done = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, func, parent=None):
+        super().__init__(parent)
+        self.func = func
+        self.result = None
+        self.error = None
+
+    def run(self):
+        try:
+            self.result = self.func()
+            self.done.emit(self.result)
+        except Exception as e:
+            self.error = e
+            self.failed.emit(str(e))
+
+
 def _make_curve(plot_widget: pg.PlotWidget, name: str, color) -> pg.PlotDataItem:
     curve = plot_widget.plot([], [], name=name, pen=pg.mkPen(color=color, width=2))
     # Long runs (many hours) stay fast with peak downsampling
@@ -356,6 +408,10 @@ class GraphTabWidget(QTabWidget):
         self.histories: List[SlotDataHistory] = [SlotDataHistory(max_points) for _ in range(4)]
         # Callable returning a session_info dict for write_session_export()
         self.session_info_provider = session_info_provider
+        # Background export worker (kept as attribute while it runs)
+        self._export_worker: Optional[ExportWorker] = None
+        self._export_title = ""
+        self._export_describe = None
 
         self.multi_graph = MultiSlotGraphWidget(self.histories)
         self.multi_graph.clear_btn.clicked.connect(self.clear_all_data)
@@ -445,12 +501,11 @@ class GraphTabWidget(QTabWidget):
         path, _ = QFileDialog.getSaveFileName(self, "Export CSV", default, "CSV files (*.csv)")
         if not path:
             return
-        try:
-            rows = self.export_csv(path)
-        except OSError as e:
-            QMessageBox.critical(self, "Export CSV", f"Could not write file:\n{e}")
-            return
-        QMessageBox.information(self, "Export CSV", f"{rows} rows written to\n{path}")
+        snapshots = [HistorySnapshot(h) for h in self.histories]
+        self._start_export(
+            "Export CSV",
+            lambda: write_csv_file(path, snapshots),
+            lambda rows: f"{rows} rows written to\n{path}")
 
     def _export_session_dialog(self) -> None:
         if not self._guard_has_data():
@@ -459,21 +514,64 @@ class GraphTabWidget(QTabWidget):
         path, _ = QFileDialog.getSaveFileName(self, "Export Session", default)
         if not path:
             return
+        # The provider may read GUI state - resolve it here, not in the worker
         info = self.session_info_provider() if self.session_info_provider else {}
-        try:
-            metadata = write_session_export(path, self.histories, info)
-        except OSError as e:
-            QMessageBox.critical(self, "Export Session", f"Could not write export:\n{e}")
+        snapshots = [HistorySnapshot(h) for h in self.histories]
+        self._start_export(
+            "Export Session",
+            lambda: write_session_export(path, snapshots, info),
+            lambda metadata: self._describe_session_export(metadata, path))
+
+    def _start_export(self, title: str, func, describe) -> None:
+        """Run func in a background thread; describe(result) builds the
+        success message on the GUI thread."""
+        if self._export_worker is not None:
+            return  # an export is already running
+        self._export_title = title
+        self._export_describe = describe
+        self.export_btn.setEnabled(False)
+        self.export_mode_combo.setEnabled(False)
+        worker = ExportWorker(func)
+        worker.done.connect(self._on_export_done)
+        worker.failed.connect(self._on_export_failed)
+        self._export_worker = worker
+        worker.start()
+
+    def _on_export_done(self, result) -> None:
+        worker, self._export_worker = self._export_worker, None
+        if worker is None:
             return
+        worker.wait(5000)
+        worker.deleteLater()
+        self.export_btn.setEnabled(True)
+        self.export_mode_combo.setEnabled(True)
+        describe, self._export_describe = self._export_describe, None
+        title, self._export_title = self._export_title, ""
+        if describe is None:
+            return
+        QMessageBox.information(self, title, describe(result))
+
+    def _on_export_failed(self, message: str) -> None:
+        worker, self._export_worker = self._export_worker, None
+        if worker is None:
+            return
+        worker.wait(5000)
+        worker.deleteLater()
+        self.export_btn.setEnabled(True)
+        self.export_mode_combo.setEnabled(True)
+        title, self._export_title = self._export_title, ""
+        QMessageBox.critical(self, title, f"Could not write export:\n{message}")
+
+    def _describe_session_export(self, metadata: Dict, path: str) -> str:
         text = f"Exported {len(metadata['slots'])} slot file(s) and metadata.json to\n{path}"
         no_settings = [k for k, v in metadata["slots"].items() if v["settings"] is None]
         if no_settings:
             text += (f"\n\nNo stored settings for slot(s) {', '.join(no_settings)} "
                      "(metadata contains null there).")
-        QMessageBox.information(self, "Export Session", text)
+        return text
 
 
-def _write_history_csv(writer, slot: int, history: SlotDataHistory) -> int:
+def _write_history_csv(writer, slot: int, history: HistorySource) -> int:
     """Write the data rows of one slot's history. Returns the row count."""
     arrays = history.get_arrays()
     rows = 0
@@ -498,7 +596,7 @@ def _write_history_csv(writer, slot: int, history: SlotDataHistory) -> int:
     return rows
 
 
-def write_csv_file(path: str, histories: List[SlotDataHistory]) -> int:
+def write_csv_file(path: str, histories: Sequence[HistorySource]) -> int:
     """Write all slot histories to one CSV file. Returns row count."""
     rows = 0
     with open(path, 'w', newline='', encoding='utf-8') as f:
@@ -509,7 +607,7 @@ def write_csv_file(path: str, histories: List[SlotDataHistory]) -> int:
     return rows
 
 
-def _slot_timestamps(history: SlotDataHistory) -> tuple:
+def _slot_timestamps(history: HistorySource) -> tuple:
     """First and last sample timestamp of a non-empty history (ISO strings)."""
     arrays = history.get_arrays()
     n = len(history)
@@ -518,7 +616,7 @@ def _slot_timestamps(history: SlotDataHistory) -> tuple:
     return first, last
 
 
-def write_session_export(dir_path: str, histories: List[SlotDataHistory],
+def write_session_export(dir_path: str, histories: Sequence[HistorySource],
                          session_info: Optional[Dict] = None) -> Dict:
     """Export a session into a folder: one CSV per used slot plus metadata.json.
 
