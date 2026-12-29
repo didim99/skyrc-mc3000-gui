@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QLabel,
     QComboBox,
+    QLineEdit,
     QPushButton,
     QFrame,
     QGroupBox,
@@ -493,9 +494,13 @@ class SlotWidget(QGroupBox):
         layout = QVBoxLayout(self)
         layout.setSpacing(4)
 
-        # Statistics button (bottom right corner)
+        # Battery name + statistics button (bottom right corner)
         bottom_layout = QHBoxLayout()
         bottom_layout.addStretch()
+        self.battery_name_edit = QLineEdit()
+        self.battery_name_edit.setPlaceholderText("Battery name")
+        self.battery_name_edit.setMinimumWidth(110)
+        bottom_layout.addWidget(self.battery_name_edit)
         if STATS_AVAILABLE and GRAPHS_AVAILABLE:
             self.stats_btn = QPushButton("Stats")
             self.stats_btn.setFixedWidth(56)
@@ -612,6 +617,10 @@ class SlotWidget(QGroupBox):
         font.setStyleHint(QFont.Monospace)
         label.setFont(font)
         return label
+
+    def battery_name(self) -> str:
+        """User-entered battery name of this slot (stripped)."""
+        return self.battery_name_edit.text().strip()
 
     def update_data(self, data: Optional[SlotData]):
         """Update the widget with new slot data."""
@@ -882,6 +891,7 @@ class MainWindow(QMainWindow):
         return {
             "settings": self._slot_settings,
             "profile_names": self._slot_profiles,
+            "battery_names": [w.battery_name() for w in self.slot_widgets],
             "device": device,
         }
 
@@ -1173,10 +1183,13 @@ class MainWindow(QMainWindow):
         if not 0 <= slot < 4:
             return
         dialog = self._stats_dialogs.get(slot)
+        battery_name = self.slot_widgets[slot].battery_name()
         if dialog is None:
             dialog = CycleStatsDialog(slot, self.graph_widget.histories[slot],
-                                      parent=self)
+                                      battery_name=battery_name, parent=self)
             self._stats_dialogs[slot] = dialog
+        else:
+            dialog.set_battery_name(battery_name)
         dialog.show()
         dialog.raise_()
         dialog.activateWindow()

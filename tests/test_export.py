@@ -133,6 +133,7 @@ def test_session_export(tmp_path):
     info = {
         "settings": settings,
         "profile_names": profiles,
+        "battery_names": ["Eneloop AA", "", "LiIon 21700", ""],
         "device": {"transport": "usb", "firmware_version": "1.27"},
     }
     out = tmp_path / "session"
@@ -188,10 +189,12 @@ def test_session_export(tmp_path):
     assert slot1["rows"] == 3
     assert slot1["settings"] == slot_settings_to_dict(settings[0])
     assert slot1["profile_name"] is None
+    assert slot1["battery_name"] == "Eneloop AA"
     slot3 = metadata["slots"]["3"]
     assert slot3["rows"] == 2
     assert slot3["settings"] is None
     assert slot3["profile_name"] == "LiIon 21700 Test"
+    assert slot3["battery_name"] == "LiIon 21700"  # slot 3 -> index 2
 
     # Row counts match the written CSV files (header + rows)
     with open(out / "slot-1.csv", newline="") as f:
@@ -206,6 +209,20 @@ def test_session_export(tmp_path):
     assert header == single.read_text().splitlines()[0]
 
 
+def test_session_export_battery_name_empty_is_null(tmp_path):
+    histories = [
+        filled_history(1),
+        filled_history(0),
+        filled_history(0),
+        filled_history(0),
+    ]
+    out = tmp_path / "session"
+    metadata = write_session_export(
+        str(out), histories, {"battery_names": ["", "B", "C", "D"]}
+    )
+    assert metadata["slots"]["1"]["battery_name"] is None
+
+
 def test_session_export_without_info(tmp_path):
     histories = [
         filled_history(1),
@@ -218,6 +235,7 @@ def test_session_export_without_info(tmp_path):
     slot1 = metadata["slots"]["1"]
     assert slot1["settings"] is None
     assert slot1["profile_name"] is None
+    assert slot1["battery_name"] is None
     assert metadata["device"] is None
     assert metadata["started_at"] is not None
 

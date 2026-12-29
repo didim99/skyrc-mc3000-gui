@@ -106,8 +106,9 @@ The graphs panel has an "Export..." button with two modes:
   (`slot-1.csv` ... `slot-4.csv`, same format as the single CSV) and a
   `metadata.json` holding the charger settings of every recorded slot
   (as last read from the device), the profile name each slot was configured
-  from, the session start/export timestamps, device and firmware info, and
-  the per-slot file names and row counts. Slots whose settings were never
+  from, the battery name entered in the slot card, the session
+  start/export timestamps, device and firmware info, and the per-slot file
+  names and row counts. Slots whose settings were never
   read get `null` there. One `value_maps` legend explains every coded
   value: the `status` column of the CSV files (charging, discharging,
   ... and error codes from 128 up) and the slot settings codes.

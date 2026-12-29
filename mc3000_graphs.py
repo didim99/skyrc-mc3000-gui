@@ -632,6 +632,7 @@ def write_session_export(dir_path: str, histories: Sequence[HistorySource],
     session_info may provide extra context:
       "settings":      List[Optional[SlotSettings]] per slot (len 4)
       "profile_names": List[Optional[str]] per slot (len 4)
+      "battery_names": List[str] per slot (len 4, empty string = none)
       "device":        Optional[dict] with device/transport information
     Returns the metadata dict that was written.
     """
@@ -645,6 +646,7 @@ def write_session_export(dir_path: str, histories: Sequence[HistorySource],
 
     settings = session_info.get("settings") or [None] * 4
     profile_names = session_info.get("profile_names") or [None] * 4
+    battery_names = session_info.get("battery_names") or [None] * 4
 
     slots_meta: Dict[str, Dict] = {}
     started: Optional[str] = None
@@ -667,6 +669,8 @@ def write_session_export(dir_path: str, histories: Sequence[HistorySource],
             "first_timestamp": first,
             "last_timestamp": last,
             "profile_name": profile_names[slot] if slot < len(profile_names) else None,
+            "battery_name": (battery_names[slot] or None)
+            if slot < len(battery_names) else None,
             "settings": slot_settings_to_dict(slot_settings)
             if slot_settings is not None else None,
         }

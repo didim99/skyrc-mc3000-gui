@@ -157,14 +157,26 @@ class CycleStatsDialog(QDialog):
         "dark": {"chg": QColor(42, 75, 42), "dchg": QColor(84, 46, 46)},
     }
 
-    def __init__(self, slot_number: int, history, parent=None):
+    def __init__(self, slot_number: int, history, battery_name=None, parent=None):
         super().__init__(parent)
         self.slot_number = slot_number
         self._history = history
-        self.setWindowTitle(f"Slot {slot_number + 1} - Cycle Statistics")
+        self._battery_name = (battery_name or "").strip()
+        self._update_title()
         self.setMinimumSize(860, 360)
         self._setup_ui()
         self._refresh()
+
+    def _update_title(self):
+        title = f"Slot {self.slot_number + 1} - Cycle Statistics"
+        if self._battery_name:
+            title += f" - {self._battery_name}"
+        self.setWindowTitle(title)
+
+    def set_battery_name(self, battery_name):
+        """Update the battery name shown in the title."""
+        self._battery_name = (battery_name or "").strip()
+        self._update_title()
 
     def showEvent(self, event):
         """Refresh on (re)open so the dialog never shows stale rows."""

@@ -254,3 +254,25 @@ def test_dialog_reopen_refreshes(monkeypatch):
     dialog.show()
     assert dialog.table.rowCount() == 3  # no manual Refresh needed
     assert dialog.table.item(2, 6).text() == "3"
+
+
+def test_dialog_battery_name_in_title(monkeypatch):
+    _app()
+    h = filled(monkeypatch, SEQUENCE[:3])
+    dialog = CycleStatsDialog(0, h, battery_name="  Eneloop XX  ")
+    assert dialog.windowTitle() == "Slot 1 - Cycle Statistics - Eneloop XX"
+    dialog.set_battery_name("LiIon 21700")
+    assert dialog.windowTitle() == "Slot 1 - Cycle Statistics - LiIon 21700"
+    dialog.set_battery_name("   ")
+    assert dialog.windowTitle() == "Slot 1 - Cycle Statistics"
+
+
+def test_slot_widget_battery_name():
+    _app()
+    from mc3000_gui import SlotWidget
+
+    widget = SlotWidget(1)
+    assert widget.battery_name() == ""
+    assert widget.battery_name_edit.placeholderText() == "Battery name"
+    widget.battery_name_edit.setText("  Eneloop AA  ")
+    assert widget.battery_name() == "Eneloop AA"
