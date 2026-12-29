@@ -15,14 +15,14 @@ from mc3000_graphs import SlotDataHistory
 from mc3000_stats import compute_phase_stats, format_hms, CycleStatsDialog
 
 
-def make(status, cap=0, v_mv=4000, i_ma=500, e_mwh=1500):
+def make(status, cap=0, v_mv=4000, i_ma=500, e_mwh=1500, wt_s=10):
     return SlotData(
         slot_number=0,
         battery_type=0,
         battery_type_name="LiIon",
         operation_mode=1,
         operation_mode_name="x",
-        work_time_seconds=10,
+        work_time_seconds=wt_s,
         status=status,
         status_name="x",
         voltage_mv=v_mv,
@@ -61,19 +61,19 @@ def filled(monkeypatch, samples):
 
 SEQUENCE = [
     # one charging phase
-    (1, 0, 4000, 500, 1500),
-    (1, 5, 4050, 500, 1600),
-    (1, 10, 4100, 480, 1700),
+    (1, 0, 4000, 500, 1500, 0),
+    (1, 5, 4050, 500, 1600, 5),
+    (1, 10, 4100, 480, 1700, 10),
     # resting in between (excluded from rows, closes the phase)
-    (3, 10, 4100, 0, 1700),
-    (3, 10, 4100, 0, 1700),
+    (3, 10, 4100, 0, 1700, 15),
+    (3, 10, 4100, 0, 1700, 20),
     # one discharging phase (counter reset, negative current)
-    (2, 0, 4100, -1200, 1750),
-    (2, 7, 4000, -1100, 1800),
-    (2, 15, 3900, -1000, 1850),
+    (2, 0, 4100, -1200, 1750, 30),
+    (2, 7, 4000, -1100, 1800, 35),
+    (2, 15, 3900, -1000, 1850, 40),
     # another charging phase
-    (1, 0, 3900, 400, 1900),
-    (1, 3, 3950, 380, 1950),
+    (1, 0, 3900, 400, 1900, 50),
+    (1, 3, 3950, 380, 1950, 55),
 ]
 
 
@@ -176,13 +176,32 @@ def test_dialog_table_content(monkeypatch):
     assert dialog.table.rowCount() == 3
     assert dialog.table.item(0, 0).text() == "Chg"
     assert dialog.table.item(1, 0).text() == "Dchg"
-    assert dialog.table.item(0, 1).text() == "0:00:02"
+    # Default "From charger": the device's last values and work-time deltas
+    assert dialog.mode_combo.currentText() == "From charger"
+    assert dialog.table.item(0, 1).text() == "0:00:10"
+    assert dialog.table.item(1, 1).text() == "0:00:30"  # 40 - 10
+    assert dialog.table.item(2, 1).text() == "0:00:15"  # 55 - 40
     assert dialog.table.item(0, 2).text() == "4.000"
     assert dialog.table.item(0, 5).text() == "0.480"
     assert dialog.table.item(1, 4).text() == "-1.200"
     assert dialog.table.item(1, 6).text() == "15"
-    assert dialog.table.item(1, 7).text() == "0.100"
+    assert dialog.table.item(1, 7).text() == "1.850"
     assert dialog.hint_label.text() == CycleStatsDialog.UNITS_HINT
+    # Row tints: green for charge, red for discharge (light theme offscreen)
+    assert (
+        dialog.table.item(0, 0).background().color()
+        == CycleStatsDialog.TINTS["light"]["chg"]
+    )
+    assert (
+        dialog.table.item(1, 0).background().color()
+        == CycleStatsDialog.TINTS["light"]["dchg"]
+    )
+    # "Calculated" mode: the old delta-based values
+    dialog.mode_combo.setCurrentIndex(1)
+    assert dialog.table.item(0, 1).text() == "0:00:02"
+    assert dialog.table.item(1, 6).text() == "15"
+    assert dialog.table.item(1, 7).text() == "0.100"
+    assert dialog.table.item(2, 7).text() == "0.050"
 
 
 def test_dialog_refresh_picks_up_new_samples(monkeypatch):
@@ -218,3 +237,20 @@ def test_slot_widget_stats_signal():
     widget.stats_requested.connect(captured.append)
     widget.stats_btn.click()
     assert captured == [2]
+
+
+def test_dialog_reopen_refreshes(monkeypatch):
+    _app()
+    clock = FakeClock()
+    monkeypatch.setattr("time.time", clock)
+    h = SlotDataHistory()
+    for args in SEQUENCE[:3]:
+        h.add_data(make(*args))
+    dialog = CycleStatsDialog(0, h)
+    dialog.hide()
+    # Charging continues while the dialog is closed
+    for args in SEQUENCE[3:]:
+        h.add_data(make(*args))
+    dialog.show()
+    assert dialog.table.rowCount() == 3  # no manual Refresh needed
+    assert dialog.table.item(2, 6).text() == "3"

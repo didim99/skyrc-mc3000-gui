@@ -13,8 +13,10 @@ from dataclasses import dataclass
 from typing import List, Optional
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QBrush, QColor, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QComboBox,
     QDialog,
     QHBoxLayout,
     QPushButton,
@@ -43,6 +45,11 @@ class PhaseStats:
     i_end: float
     capacity_mah: float
     energy_wh: float
+    # Values as last read from the charger within the phase (cumulative
+    # counters reported by the device; work time since program start)
+    capacity_last_mah: float
+    energy_last_wh: float
+    work_time_s: float
 
 
 def compute_phase_stats(history) -> List[PhaseStats]:
@@ -62,6 +69,7 @@ def compute_phase_stats(history) -> List[PhaseStats]:
     capacity = arrays["capacity"]
     energy = arrays["energy"]
     wall = arrays["wall"]
+    work_time = arrays["work_time"]
 
     phases: List[PhaseStats] = []
     run_type = None  # current run status (1 or 2) or None
@@ -81,6 +89,9 @@ def compute_phase_stats(history) -> List[PhaseStats]:
                 i_end=float(current[end]),
                 capacity_mah=capacity_acc,
                 energy_wh=energy_acc,
+                capacity_last_mah=float(capacity[end]),
+                energy_last_wh=_num(energy[end]),
+                work_time_s=float(work_time[end]),
             )
         )
         run_type = None
@@ -132,19 +143,32 @@ class CycleStatsDialog(QDialog):
     """
 
     COLUMNS = ["Type", "Time", "V start", "V end", "I start", "I end", "Cap", "Energy"]
+    MODE_CHARGER = 0
+    MODE_CALCULATED = 1
     UNITS_HINT = (
         "Time h:mm:ss \u00b7 V in V \u00b7 I in A (signed) "
         "\u00b7 Cap in mAh \u00b7 Energy in Wh"
     )
     EMPTY_HINT = "No data recorded yet."
 
+    # Row background tints per phase type (light and dark themes)
+    TINTS = {
+        "light": {"chg": QColor(221, 245, 222), "dchg": QColor(250, 222, 222)},
+        "dark": {"chg": QColor(42, 75, 42), "dchg": QColor(84, 46, 46)},
+    }
+
     def __init__(self, slot_number: int, history, parent=None):
         super().__init__(parent)
         self.slot_number = slot_number
         self._history = history
         self.setWindowTitle(f"Slot {slot_number + 1} - Cycle Statistics")
-        self.setMinimumSize(1024, 360)
+        self.setMinimumSize(860, 360)
         self._setup_ui()
+        self._refresh()
+
+    def showEvent(self, event):
+        """Refresh on (re)open so the dialog never shows stale rows."""
+        super().showEvent(event)
         self._refresh()
 
     def _setup_ui(self):
@@ -156,7 +180,6 @@ class CycleStatsDialog(QDialog):
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionMode(QAbstractItemView.NoSelection)
         self.table.setFocusPolicy(Qt.NoFocus)
-        self.table.setAlternatingRowColors(True)
         layout.addWidget(self.table, 1)
 
         self.hint_label = QLabel(self.UNITS_HINT)
@@ -164,6 +187,13 @@ class CycleStatsDialog(QDialog):
         layout.addWidget(self.hint_label)
 
         buttons = QHBoxLayout()
+        buttons.addWidget(QLabel("Cumulative values"))
+        self.mode_combo = QComboBox()
+        self.mode_combo.addItem("From charger")
+        self.mode_combo.addItem("Calculated")
+        self.mode_combo.setCurrentIndex(self.MODE_CHARGER)
+        self.mode_combo.currentIndexChanged.connect(self._refresh)
+        buttons.addWidget(self.mode_combo)
         buttons.addStretch()
         self.refresh_btn = QPushButton("Refresh")
         self.refresh_btn.clicked.connect(self._refresh)
@@ -177,19 +207,36 @@ class CycleStatsDialog(QDialog):
         """Recompute the phase statistics from the history and refill."""
         phases = compute_phase_stats(self._history)
         self.table.setRowCount(len(phases))
+        from_charger = self.mode_combo.currentIndex() == self.MODE_CHARGER
+        dark = self.palette().color(QPalette.Window).lightness() < 128
+        tints = self.TINTS["dark" if dark else "light"]
+        prev_work_time = None
         for row, phase in enumerate(phases):
+            if from_charger:
+                capacity = phase.capacity_last_mah
+                energy = phase.energy_last_wh
+                if prev_work_time is None:
+                    time_s = phase.work_time_s
+                else:
+                    time_s = phase.work_time_s - prev_work_time
+            else:
+                capacity = phase.capacity_mah
+                energy = phase.energy_wh
+                time_s = phase.duration_s
+            prev_work_time = phase.work_time_s
             values = [
                 ("Chg" if phase.kind == "chg" else "Dchg", Qt.AlignCenter),
-                (format_hms(phase.duration_s), Qt.AlignCenter),
+                (format_hms(time_s), Qt.AlignCenter),
                 (f"{phase.v_start:.3f}", Qt.AlignRight),
                 (f"{phase.v_end:.3f}", Qt.AlignRight),
                 (f"{phase.i_start:.3f}", Qt.AlignRight),
                 (f"{phase.i_end:.3f}", Qt.AlignRight),
-                (f"{int(round(phase.capacity_mah))}", Qt.AlignRight),
-                (f"{phase.energy_wh:.3f}", Qt.AlignRight),
+                (f"{int(round(capacity))}", Qt.AlignRight),
+                (f"{energy:.3f}", Qt.AlignRight),
             ]
             for col, (text, alignment) in enumerate(values):
                 item = QTableWidgetItem(text)
                 item.setTextAlignment(int(alignment) | int(Qt.AlignVCenter))
+                item.setBackground(QBrush(tints[phase.kind]))
                 self.table.setItem(row, col, item)
         self.hint_label.setText(self.UNITS_HINT if phases else self.EMPTY_HINT)
