@@ -33,7 +33,10 @@ from PySide6.QtCore import Qt, QThread, Signal
 import numpy as np
 import pyqtgraph as pg
 
-from mc3000_protocol import SlotData, STATUS_CODES, ERROR_CODES
+from mc3000_protocol import (
+    SlotData, STATUS_CODES, ERROR_CODES, BATTERY_TYPES,
+    OPERATION_MODES_BY_BATTERY, CYCLE_MODES,
+)
 
 # Configure pyqtgraph
 pg.setConfigOptions(antialias=True, background='w', foreground='k')
@@ -45,6 +48,19 @@ SLOT_COLORS = [
     (44, 160, 44),    # Green
     (214, 39, 40),    # Red
 ]
+
+# Legends for the coded values in metadata.json: the "status" column of
+# the CSV files and the slot settings (keys are decimal, matching the
+# stored values; >= 128 are error codes). operation_mode is keyed by the
+# battery type code, so readers resolve it directly from battery_type.
+VALUE_MAPS = {
+    "status": {str(code): name
+               for code, name in {**STATUS_CODES, **ERROR_CODES}.items()},
+    "battery_type": {str(k): v for k, v in BATTERY_TYPES.items()},
+    "operation_mode": {str(bt): {str(m): n for m, n in modes.items()}
+                       for bt, modes in OPERATION_MODES_BY_BATTERY.items()},
+    "cycle_mode": {str(k): v for k, v in CYCLE_MODES.items()},
+}
 
 # Statuses that mean "a program is running" (charging, discharging, resting)
 ACTIVE_STATUSES = (1, 2, 3)
@@ -667,10 +683,8 @@ def write_session_export(dir_path: str, histories: Sequence[HistorySource],
         "started_at": started,
         "exported_at": datetime.now().isoformat(timespec='seconds'),
         "device": session_info.get("device"),
-        # Legend for the numeric "status" column of the CSV files
-        # (keys are decimal, matching the CSV values; >= 128 are errors)
-        "status_codes": {str(code): name
-                         for code, name in {**STATUS_CODES, **ERROR_CODES}.items()},
+        # Legends for all coded values (CSV status column + slot settings)
+        "value_maps": VALUE_MAPS,
         "slots": slots_meta,
     }
     with open(directory / "metadata.json", 'w', encoding='utf-8') as f:

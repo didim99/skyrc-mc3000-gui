@@ -106,6 +106,19 @@ CYCLE_MODES = {
     3: "D>C>D",
 }
 
+# Which operation mode table applies to which battery type
+# (Li: 0-2, Ni: 3/4/6, Zn/RAM: 5/7)
+OPERATION_MODES_BY_BATTERY = {
+    0: OPERATION_MODES_LI,
+    1: OPERATION_MODES_LI,
+    2: OPERATION_MODES_LI,
+    3: OPERATION_MODES_NI,
+    4: OPERATION_MODES_NI,
+    5: OPERATION_MODES_ZN,
+    6: OPERATION_MODES_NI,
+    7: OPERATION_MODES_ZN,
+}
+
 
 def calculate_checksum(buffer: bytes, length: Optional[int] = None) -> int:
     """
@@ -248,13 +261,10 @@ class SlotData:
 
 def get_operation_mode_name(battery_type: int, mode: int) -> str:
     """Get operation mode name based on battery type."""
-    if battery_type <= 2:  # Li batteries
-        return OPERATION_MODES_LI.get(mode, f"Unknown({mode})")
-    elif battery_type in (3, 4, 6):  # Ni batteries
-        return OPERATION_MODES_NI.get(mode, f"Unknown({mode})")
-    elif battery_type in (5, 7):  # Zn/RAM batteries
-        return OPERATION_MODES_ZN.get(mode, f"Unknown({mode})")
-    return f"Unknown({mode})"
+    modes = OPERATION_MODES_BY_BATTERY.get(battery_type)
+    if modes is None:
+        return f"Unknown({mode})"
+    return modes.get(mode, f"Unknown({mode})")
 
 
 def parse_slot_data(data: bytes, slot_number: int) -> Optional[SlotData]:

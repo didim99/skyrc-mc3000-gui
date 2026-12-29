@@ -11,7 +11,10 @@ import pytest
 
 pytest.importorskip("pyqtgraph")
 
-from mc3000_protocol import SlotData, SlotSettings, STATUS_CODES, ERROR_CODES
+from mc3000_protocol import (
+    SlotData, SlotSettings, STATUS_CODES, ERROR_CODES,
+    BATTERY_TYPES, OPERATION_MODES_BY_BATTERY, CYCLE_MODES
+)
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from mc3000_config import read_slot_settings_all
@@ -148,13 +151,31 @@ def test_session_export(tmp_path):
     assert metadata["device"] == {"transport": "usb", "firmware_version": "1.27"}
     assert metadata["exported_at"]
 
-    # Status legend covers all CSV status values (decimal keys)
+    # All legends live under one top-level key; status covers the CSV column
     expected = {
         str(code): name for code, name in {**STATUS_CODES, **ERROR_CODES}.items()
     }
-    assert metadata["status_codes"] == expected
-    assert metadata["status_codes"]["0"] == "Standby"
-    assert metadata["status_codes"]["135"] == "Time Cut"
+    value_maps = metadata["value_maps"]
+    assert value_maps["status"] == expected
+    assert value_maps["status"]["0"] == "Standby"
+    assert value_maps["status"]["135"] == "Time Cut"
+    # Coded settings values
+    assert value_maps["battery_type"] == {str(k): v for k, v in BATTERY_TYPES.items()}
+    assert value_maps["battery_type"]["3"] == "NiMH"
+    # operation_mode is keyed by the battery type code: a reader resolves it
+    # directly from settings.battery_type without extra knowledge
+    assert value_maps["operation_mode"] == {
+        str(bt): {str(m): n for m, n in modes.items()}
+        for bt, modes in OPERATION_MODES_BY_BATTERY.items()
+    }
+    assert set(value_maps["operation_mode"].keys()) == {str(k) for k in BATTERY_TYPES}
+    # Mode codes differ per battery type (2: Storage / Break-in / Discharge)
+    assert value_maps["operation_mode"]["0"]["2"] == "Storage"  # LiIon (Li)
+    assert value_maps["operation_mode"]["3"]["2"] == "Break-in"  # NiMH (Ni)
+    assert value_maps["operation_mode"]["5"]["2"] == "Discharge"  # NiZn (Zn)
+    assert value_maps["operation_mode"]["7"]["3"] == "Cycle"  # RAM (Zn)
+    assert value_maps["cycle_mode"] == {str(k): v for k, v in CYCLE_MODES.items()}
+    assert value_maps["cycle_mode"]["1"] == "C>D>C"
 
     # started_at is the earliest first_timestamp
     assert metadata["started_at"] == min(

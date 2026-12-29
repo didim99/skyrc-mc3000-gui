@@ -105,13 +105,15 @@ The graphs panel has an "Export..." button with two modes:
   (as last read from the device), the profile name each slot was configured
   from, the session start/export timestamps, device and firmware info, and
   the per-slot file names and row counts. Slots whose settings were never
-  read get `null` there. A `status_codes` legend explains the numeric
-  `status` column of the CSV files (charging, discharging, ... and error
-  codes from 128 up).
+  read get `null` there. One `value_maps` legend explains every coded
+  value: the `status` column of the CSV files (charging, discharging,
+  ... and error codes from 128 up) and the slot settings codes.
   The settings of all four slots are read automatically in the background
   right after connecting, so an export has them even if the Configure
   dialog was never opened; unread slots (e.g. while the SkyRC app is
   showing live data) keep `null` and are reported in the status bar.
+  Coded settings values are explained by the `value_maps` legend
+  (battery type, operation mode keyed by battery type code, cycle mode).
 - **Single CSV**: the previous behavior - one file with all slots.
 
 The file writing runs in a background thread, so exporting a long session

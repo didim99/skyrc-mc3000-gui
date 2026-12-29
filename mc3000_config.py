@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, Signal
 
-from mc3000_protocol import BATTERY_TYPES, OPERATION_MODES_LI, OPERATION_MODES_NI, OPERATION_MODES_ZN, SlotSettings
+from mc3000_protocol import BATTERY_TYPES, OPERATION_MODES_BY_BATTERY, SlotSettings
 
 # Try to import profiles module
 try:
@@ -117,12 +117,8 @@ class SlotConfig:
 
     def get_operation_modes(self) -> Dict[int, str]:
         """Get available operation modes for current battery type."""
-        if self.battery_type <= 2:  # Li batteries
-            return OPERATION_MODES_LI
-        elif self.battery_type in (3, 4, 6):  # Ni batteries
-            return OPERATION_MODES_NI
-        else:  # Zn/RAM
-            return OPERATION_MODES_ZN
+        return OPERATION_MODES_BY_BATTERY.get(
+            self.battery_type, OPERATION_MODES_BY_BATTERY[0])
 
     def get_voltage_limits(self) -> tuple:
         """Get min/max voltage limits for current battery type."""
