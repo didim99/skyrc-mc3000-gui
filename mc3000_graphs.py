@@ -37,6 +37,7 @@ from mc3000_protocol import (
     SlotData, STATUS_CODES, ERROR_CODES, BATTERY_TYPES,
     OPERATION_MODES_BY_BATTERY, CYCLE_MODES,
 )
+from mc3000_stats import format_hms
 
 # Configure pyqtgraph
 pg.setConfigOptions(antialias=True, background='w', foreground='k')
@@ -109,15 +110,7 @@ class TimeAxisItem(pg.AxisItem):
         self.enableAutoSIPrefix(False)
 
     def tickStrings(self, values, scale, spacing):
-        out = []
-        for v in values:
-            v = int(round(v))
-            sign = '-' if v < 0 else ''
-            v = abs(v)
-            h, rem = divmod(v, 3600)
-            m, s = divmod(rem, 60)
-            out.append(f"{sign}{h}:{m:02d}:{s:02d}")
-        return out
+        return [format_hms(v) for v in values]
 
 
 class SlotDataHistory:

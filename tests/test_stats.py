@@ -1,0 +1,238 @@
+import os
+import sys
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import pytest
+
+pytest.importorskip("pyqtgraph")
+
+from PySide6.QtWidgets import QApplication
+
+from mc3000_protocol import SlotData
+from mc3000_graphs import SlotDataHistory
+from mc3000_stats import (
+    compute_phase_stats,
+    format_hms,
+    split_subscript,
+    SubscriptHeaderView,
+    CycleStatsDialog,
+)
+
+
+def make(status, cap=0, v_mv=4000, i_ma=500, e_mwh=1500):
+    return SlotData(
+        slot_number=0,
+        battery_type=0,
+        battery_type_name="LiIon",
+        operation_mode=1,
+        operation_mode_name="x",
+        work_time_seconds=10,
+        status=status,
+        status_name="x",
+        voltage_mv=v_mv,
+        current_ma=i_ma,
+        capacity_mah=cap,
+        temperature_c=25.0,
+        internal_temp_c=30.0,
+        is_error=False,
+        error_code=None,
+        internal_resistance_mohm=12,
+        energy_mwh=e_mwh,
+        power_mw=4000,
+        average_voltage_mv=3900,
+    )
+
+
+class FakeClock:
+    """time.time() stand-in advancing one second per call."""
+
+    def __init__(self, start=1000.0):
+        self.t = start
+
+    def __call__(self):
+        self.t += 1.0
+        return self.t
+
+
+def filled(monkeypatch, samples):
+    """Build a history from (status, cap, v_mv, i_ma, e_mwh) tuples."""
+    monkeypatch.setattr("time.time", FakeClock())
+    h = SlotDataHistory()
+    for args in samples:
+        h.add_data(make(*args))
+    return h
+
+
+SEQUENCE = [
+    # one charging phase
+    (1, 0, 4000, 500, 1500),
+    (1, 5, 4050, 500, 1600),
+    (1, 10, 4100, 480, 1700),
+    # resting in between (excluded from rows, closes the phase)
+    (3, 10, 4100, 0, 1700),
+    (3, 10, 4100, 0, 1700),
+    # one discharging phase (counter reset, negative current)
+    (2, 0, 4100, -1200, 1750),
+    (2, 7, 4000, -1100, 1800),
+    (2, 15, 3900, -1000, 1850),
+    # another charging phase
+    (1, 0, 3900, 400, 1900),
+    (1, 3, 3950, 380, 1950),
+]
+
+
+def test_phase_segmentation(monkeypatch):
+    h = filled(monkeypatch, SEQUENCE)
+    phases = compute_phase_stats(h)
+    assert [p.kind for p in phases] == ["chg", "dchg", "chg"]
+    # Rest excluded; durations from the wall clock (1 s per sample)
+    assert [p.duration_s for p in phases] == [2.0, 2.0, 1.0]
+    # Start/end values from the first/last sample of each phase
+    assert phases[0].v_start == pytest.approx(4.0)
+    assert phases[0].v_end == pytest.approx(4.1)
+    assert phases[0].i_start == pytest.approx(0.5)
+    assert phases[0].i_end == pytest.approx(0.48)
+    assert phases[1].i_start == pytest.approx(-1.2)
+    assert phases[1].i_end == pytest.approx(-1.0)
+    assert phases[2].v_start == pytest.approx(3.9)
+
+
+def test_capacity_across_counter_reset(monkeypatch):
+    h = filled(monkeypatch, SEQUENCE)
+    phases = compute_phase_stats(h)
+    # The device resets the counter at each phase start; the accumulated
+    # value per phase is the sum of positive deltas inside the run
+    assert [p.capacity_mah for p in phases] == [10.0, 15.0, 3.0]
+    assert [p.energy_wh for p in phases] == [
+        pytest.approx(0.2),
+        pytest.approx(0.1),
+        pytest.approx(0.05),
+    ]
+
+
+def test_history_starting_mid_phase(monkeypatch):
+    # Counter already at 50 when recording starts: only the deltas count
+    h = filled(
+        monkeypatch,
+        [(1, 50, 4000, 500, 1500), (1, 52, 4050, 500, 1600), (1, 55, 4100, 500, 1650)],
+    )
+    phases = compute_phase_stats(h)
+    assert len(phases) == 1
+    assert phases[0].capacity_mah == 5.0
+    assert phases[0].energy_wh == pytest.approx(0.15)
+
+
+def test_energy_nan_then_value(monkeypatch):
+    # NaN samples contribute nothing; when the device starts reporting
+    # energy mid-phase, its first value counts (it is since phase start)
+    h = filled(
+        monkeypatch,
+        [(1, 0, 4000, 500, None), (1, 5, 4050, 500, None), (1, 10, 4100, 500, 1550)],
+    )
+    phases = compute_phase_stats(h)
+    assert phases[0].capacity_mah == 10.0
+    assert phases[0].energy_wh == pytest.approx(1.55)
+
+
+def test_finished_and_standby_close_a_phase(monkeypatch):
+    h = filled(
+        monkeypatch,
+        [(1, 0, 4000, 500, 1500), (1, 5, 4050, 500, 1550), (4, 5, 4100, 0, 1550)],
+    )
+    phases = compute_phase_stats(h)
+    assert len(phases) == 1
+    assert phases[0].i_end == pytest.approx(0.5)  # not the finished sample
+    assert phases[0].v_end == pytest.approx(4.05)
+
+
+def test_same_status_is_one_phase(monkeypatch):
+    h = filled(monkeypatch, [(1, i, 4000 + i, 500, 1500) for i in range(5)])
+    phases = compute_phase_stats(h)
+    assert len(phases) == 1
+
+
+def test_empty_history():
+    assert compute_phase_stats(SlotDataHistory()) == []
+
+
+def test_format_hms():
+    assert format_hms(0) == "0:00:00"
+    assert format_hms(59.9) == "0:01:00"  # rounded to whole seconds
+    assert format_hms(61) == "0:01:01"
+    assert format_hms(3661) == "1:01:01"
+    assert format_hms(-5) == "-0:00:05"
+
+
+def test_split_subscript():
+    assert split_subscript("V_start") == ("V", "start")
+    assert split_subscript("V_end") == ("V", "end")
+    assert split_subscript("I_start") == ("I", "start")
+    assert split_subscript("Type") == ("Type", None)
+    assert split_subscript("Cap") == ("Cap", None)
+    assert split_subscript("a_b_c") == ("a", "b_c")
+    assert split_subscript("_start") == ("_start", None)
+    assert split_subscript("V_") == ("V_", None)
+
+
+def _app():
+    return QApplication.instance() or QApplication([])
+
+
+def test_dialog_table_content(monkeypatch):
+    _app()
+    h = filled(monkeypatch, SEQUENCE)
+    dialog = CycleStatsDialog(0, h)
+    assert dialog.windowTitle() == "Slot 1 - Cycle Statistics"
+    # Plain labels in the model; the subscript look is painted only
+    assert [
+        dialog.table.horizontalHeaderItem(i).text()
+        for i in range(dialog.table.columnCount())
+    ] == ["Type", "Time", "V_start", "V_end", "I_start", "I_end", "Cap", "Energy"]
+    assert isinstance(dialog.table.horizontalHeader(), SubscriptHeaderView)
+    assert dialog.table.rowCount() == 3
+    assert dialog.table.item(0, 0).text() == "Chg"
+    assert dialog.table.item(1, 0).text() == "Dchg"
+    assert dialog.table.item(0, 1).text() == "0:00:02"
+    assert dialog.table.item(0, 2).text() == "4.000"
+    assert dialog.table.item(0, 5).text() == "0.480"
+    assert dialog.table.item(1, 4).text() == "-1.200"
+    assert dialog.table.item(1, 6).text() == "15"
+    assert dialog.table.item(1, 7).text() == "0.100"
+    assert dialog.hint_label.text() == CycleStatsDialog.UNITS_HINT
+
+
+def test_dialog_refresh_picks_up_new_samples(monkeypatch):
+    _app()
+    clock = FakeClock()
+    monkeypatch.setattr("time.time", clock)
+    h = SlotDataHistory()
+    for args in SEQUENCE[:3]:
+        h.add_data(make(*args))
+    dialog = CycleStatsDialog(0, h)
+    assert dialog.table.rowCount() == 1
+    # Charging continues and a rest closes the phase later on
+    for args in SEQUENCE[3:]:
+        h.add_data(make(*args))
+    dialog.refresh_btn.click()
+    assert dialog.table.rowCount() == 3
+    assert dialog.table.item(2, 6).text() == "3"
+
+
+def test_dialog_empty_state():
+    _app()
+    dialog = CycleStatsDialog(2, SlotDataHistory())
+    assert dialog.table.rowCount() == 0
+    assert dialog.hint_label.text() == CycleStatsDialog.EMPTY_HINT
+
+
+def test_slot_widget_stats_signal():
+    _app()
+    from mc3000_gui import SlotWidget
+
+    widget = SlotWidget(2)
+    captured = []
+    widget.stats_requested.connect(captured.append)
+    widget.stats_btn.click()
+    assert captured == [2]

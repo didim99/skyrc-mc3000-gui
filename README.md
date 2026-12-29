@@ -22,6 +22,9 @@ Cross-platform Python GUI for monitoring and controlling the SKYRC MC3000 batter
 - **Session export**: "Export..." writes a session folder - one CSV per used
   slot plus a `metadata.json` with the per-slot charger settings, profile
   names and device info - next to the classic single-file CSV.
+- **Cycle statistics**: a "Stats" button on every slot card opens a table
+  with one row per continuous charging/discharging phase (time, start/end
+  voltage and current, accumulated capacity and energy).
 - **Configure dialog**: unread slots are flagged, restart voltage "OFF" is
   shown, device values are no longer clamped by the spin box ranges,
   settings not used by the selected chemistry/mode are greyed out.
@@ -118,6 +121,15 @@ The graphs panel has an "Export..." button with two modes:
 
 The file writing runs in a background thread, so exporting a long session
 (up to 48 h per slot) does not freeze the window.
+
+### Cycle Statistics
+
+Every slot card has a "Stats" button (top right, under the slot title).
+It opens a table with one row per continuous charging or discharging phase
+of the current program run: phase time, start and end voltage, start and
+end current (discharge shown negative), and the capacity and energy
+accumulated in that phase. The dialog shows a snapshot - press Refresh to
+recompute after charging continued.
 
 ### Command-line Tools
 

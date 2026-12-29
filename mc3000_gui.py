@@ -50,6 +50,12 @@ from mc3000_protocol import SlotData, SlotSettings, STATUS_CODES
 from mc3000_start import plan_start, ACTIVE, EMPTY_SLOT_MV
 from mc3000_theme import ThemeManager, THEME_MODES, THEME_LABELS
 
+try:
+    from mc3000_stats import CycleStatsDialog
+    STATS_AVAILABLE = True
+except ImportError:
+    STATS_AVAILABLE = False
+
 # Try to import BLE module (optional dependency)
 try:
     from mc3000_ble import MC3000BLE, MC3000BLEError, BLEDeviceInfo, BLEConnectionManager
@@ -474,6 +480,8 @@ class DeviceSelectionDialog(QDialog):
 class SlotWidget(QGroupBox):
     """Widget displaying data for a single charger slot."""
 
+    stats_requested = Signal(int)
+
     def __init__(self, slot_number: int, parent: Optional[QWidget] = None):
         super().__init__(f"Slot {slot_number + 1}", parent)
         self.slot_number = slot_number
@@ -484,6 +492,17 @@ class SlotWidget(QGroupBox):
         """Set up the widget UI."""
         layout = QVBoxLayout(self)
         layout.setSpacing(4)
+
+        # Statistics button (top right, under the group title)
+        if STATS_AVAILABLE and GRAPHS_AVAILABLE:
+            top_layout = QHBoxLayout()
+            top_layout.addStretch()
+            self.stats_btn = QPushButton("Stats")
+            self.stats_btn.setFixedWidth(56)
+            self.stats_btn.clicked.connect(
+                lambda: self.stats_requested.emit(self.slot_number))
+            top_layout.addWidget(self.stats_btn)
+            layout.addLayout(top_layout)
 
         # Status indicator
         self.status_frame = QFrame()
@@ -688,6 +707,8 @@ class MainWindow(QMainWindow):
         self._usb_slot_cache: List[Optional[SlotData]] = [None] * 4
         # Background read of all slot settings right after connecting
         self._settings_worker: Optional[SlotSettingsWorker] = None
+        # One statistics dialog per slot (reused on repeated clicks)
+        self._stats_dialogs: dict = {}
         # Last known slot settings (from start preview / config dialog) and
         # the profile name each slot was configured from; used by the
         # session export (see _session_info).
@@ -801,6 +822,7 @@ class MainWindow(QMainWindow):
         self.slot_widgets: List[SlotWidget] = []
         for i in range(4):
             slot_widget = SlotWidget(i)
+            slot_widget.stats_requested.connect(self._on_stats_requested)
             self.slot_widgets.append(slot_widget)
             slots_layout.addWidget(slot_widget)
 
@@ -1143,6 +1165,21 @@ class MainWindow(QMainWindow):
             self.status_bar.showMessage(
                 f"Slot settings: {read_count}/4 slots read - the export metadata "
                 "will contain null for unread slots")
+
+    def _on_stats_requested(self, slot: int) -> None:
+        """Show (or raise) the cycle statistics dialog of a slot."""
+        if not (STATS_AVAILABLE and GRAPHS_AVAILABLE and self.graph_widget):
+            return
+        if not 0 <= slot < 4:
+            return
+        dialog = self._stats_dialogs.get(slot)
+        if dialog is None:
+            dialog = CycleStatsDialog(slot, self.graph_widget.histories[slot],
+                                      parent=self)
+            self._stats_dialogs[slot] = dialog
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
 
     def _stop_usb_worker(self):
         if self.usb_poll_worker is not None:
