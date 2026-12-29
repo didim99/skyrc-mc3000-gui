@@ -12,13 +12,7 @@ from PySide6.QtWidgets import QApplication
 
 from mc3000_protocol import SlotData
 from mc3000_graphs import SlotDataHistory
-from mc3000_stats import (
-    compute_phase_stats,
-    format_hms,
-    split_subscript,
-    SubscriptHeaderView,
-    CycleStatsDialog,
-)
+from mc3000_stats import compute_phase_stats, format_hms, CycleStatsDialog
 
 
 def make(status, cap=0, v_mv=4000, i_ma=500, e_mwh=1500):
@@ -165,17 +159,6 @@ def test_format_hms():
     assert format_hms(-5) == "-0:00:05"
 
 
-def test_split_subscript():
-    assert split_subscript("V_start") == ("V", "start")
-    assert split_subscript("V_end") == ("V", "end")
-    assert split_subscript("I_start") == ("I", "start")
-    assert split_subscript("Type") == ("Type", None)
-    assert split_subscript("Cap") == ("Cap", None)
-    assert split_subscript("a_b_c") == ("a", "b_c")
-    assert split_subscript("_start") == ("_start", None)
-    assert split_subscript("V_") == ("V_", None)
-
-
 def _app():
     return QApplication.instance() or QApplication([])
 
@@ -189,8 +172,7 @@ def test_dialog_table_content(monkeypatch):
     assert [
         dialog.table.horizontalHeaderItem(i).text()
         for i in range(dialog.table.columnCount())
-    ] == ["Type", "Time", "V_start", "V_end", "I_start", "I_end", "Cap", "Energy"]
-    assert isinstance(dialog.table.horizontalHeader(), SubscriptHeaderView)
+    ] == ["Type", "Time", "V start", "V end", "I start", "I end", "Cap", "Energy"]
     assert dialog.table.rowCount() == 3
     assert dialog.table.item(0, 0).text() == "Chg"
     assert dialog.table.item(1, 0).text() == "Dchg"

@@ -10,20 +10,15 @@ HistorySnapshot.
 """
 
 from dataclasses import dataclass
-from typing import List, Optional, Tuple
+from typing import List, Optional
 
 from PySide6.QtCore import Qt
-from PySide6.QtCore import QRectF
-from PySide6.QtGui import QFont, QFontMetrics, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
     QHBoxLayout,
-    QHeaderView,
     QPushButton,
-    QStyle,
     QTableWidget,
-    QStyleOptionHeader,
     QTableWidgetItem,
     QVBoxLayout,
     QLabel,
@@ -129,81 +124,6 @@ def format_hms(seconds: float) -> str:
     return f"{sign}{h}:{m:02d}:{s:02d}"
 
 
-def split_subscript(label: str) -> Tuple[str, Optional[str]]:
-    """Split a header label into base and subscript parts.
-
-    "V_start" -> ("V", "start"); a label without a usable "_" is returned
-    unchanged with None.
-    """
-    if "_" in label:
-        base, sub = label.split("_", 1)
-        if base and sub:
-            return base, sub
-    return label, None
-
-
-class SubscriptHeaderView(QHeaderView):
-    """Horizontal table header drawing "V_start" TeX-style.
-
-    The model keeps the plain label ("V_start", readable and testable);
-    the part after "_" is painted as a lowered, smaller subscript.
-    """
-
-    _SUB_FONT_SCALE = 0.75
-    _SUB_DROP = 0.25  # fraction of the section height the subscript is lowered
-
-    def __init__(self, parent=None):
-        super().__init__(Qt.Horizontal, parent)
-
-    def paintSection(self, painter, rect, logical_index):
-        model = self.model()
-        label = str(
-            model.headerData(logical_index, Qt.Horizontal, Qt.DisplayRole) or ""
-        )
-        base, sub = split_subscript(label)
-        if sub is None or not rect.isValid():
-            super().paintSection(painter, rect, logical_index)
-            return
-        try:
-            self._paint_subscript(painter, rect, logical_index, base, sub)
-        except Exception:
-            # Never end up with an unpainted section: plain label fallback
-            super().paintSection(painter, rect, logical_index)
-
-    def _paint_subscript(self, painter, rect, logical_index, base, sub):
-        # Background and frame via the style, with the label text cleared
-        opt = QStyleOptionHeader()
-        self.initStyleOptionForIndex(opt, logical_index)
-        opt.text = ""
-        self.style().drawControl(QStyle.CE_Header, opt, painter, self)
-
-        font = self.font()
-        sub_font = QFont(font)
-        sub_size = font.pointSizeF() * self._SUB_FONT_SCALE
-        sub_font.setPointSizeF(sub_size if sub_size > 1.0 else 1.0)
-        fm = QFontMetrics(font)
-        sfm = QFontMetrics(sub_font)
-        base_w = fm.horizontalAdvance(base)
-        sub_w = sfm.horizontalAdvance(sub)
-        gap = 2
-        x = rect.x() + (rect.width() - (base_w + gap + sub_w)) / 2
-
-        painter.save()
-        painter.setPen(self.palette().color(QPalette.ButtonText))
-        painter.setFont(font)
-        base_rect = QRectF(x, rect.y(), base_w, float(rect.height()))
-        painter.drawText(base_rect, Qt.AlignVCenter | Qt.AlignLeft, base)
-        painter.setFont(sub_font)
-        sub_rect = QRectF(
-            x + base_w + gap,
-            rect.y() + rect.height() * self._SUB_DROP,
-            sub_w,
-            rect.height() * (1.0 - self._SUB_DROP),
-        )
-        painter.drawText(sub_rect, Qt.AlignVCenter | Qt.AlignLeft, sub)
-        painter.restore()
-
-
 class CycleStatsDialog(QDialog):
     """Per-slot cycle statistics: one row per charging/discharging phase.
 
@@ -211,7 +131,7 @@ class CycleStatsDialog(QDialog):
     recomputes it. Non-modal - call show(), not exec().
     """
 
-    COLUMNS = ["Type", "Time", "V_start", "V_end", "I_start", "I_end", "Cap", "Energy"]
+    COLUMNS = ["Type", "Time", "V start", "V end", "I start", "I end", "Cap", "Energy"]
     UNITS_HINT = (
         "Time h:mm:ss \u00b7 V in V \u00b7 I in A (signed) "
         "\u00b7 Cap in mAh \u00b7 Energy in Wh"
@@ -223,7 +143,7 @@ class CycleStatsDialog(QDialog):
         self.slot_number = slot_number
         self._history = history
         self.setWindowTitle(f"Slot {slot_number + 1} - Cycle Statistics")
-        self.setMinimumSize(640, 360)
+        self.setMinimumSize(1024, 360)
         self._setup_ui()
         self._refresh()
 
@@ -232,10 +152,7 @@ class CycleStatsDialog(QDialog):
 
         self.table = QTableWidget(0, len(self.COLUMNS))
         self.table.setHorizontalHeaderLabels(self.COLUMNS)
-        header = SubscriptHeaderView()
-        self.table.setHorizontalHeader(header)
-        header.setStretchLastSection(True)
-        header.setMinimumHeight(28)  # room for the painted subscripts
+        self.table.horizontalHeader().setStretchLastSection(True)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionMode(QAbstractItemView.NoSelection)
         self.table.setFocusPolicy(Qt.NoFocus)

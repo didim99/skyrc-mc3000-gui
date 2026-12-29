@@ -493,16 +493,15 @@ class SlotWidget(QGroupBox):
         layout = QVBoxLayout(self)
         layout.setSpacing(4)
 
-        # Statistics button (top right, under the group title)
+        # Statistics button (bottom right corner)
+        bottom_layout = QHBoxLayout()
+        bottom_layout.addStretch()
         if STATS_AVAILABLE and GRAPHS_AVAILABLE:
-            top_layout = QHBoxLayout()
-            top_layout.addStretch()
             self.stats_btn = QPushButton("Stats")
             self.stats_btn.setFixedWidth(56)
             self.stats_btn.clicked.connect(
                 lambda: self.stats_requested.emit(self.slot_number))
-            top_layout.addWidget(self.stats_btn)
-            layout.addLayout(top_layout)
+            bottom_layout.addWidget(self.stats_btn)
 
         # Status indicator
         self.status_frame = QFrame()
@@ -599,6 +598,7 @@ class SlotWidget(QGroupBox):
         layout.addLayout(measurements_layout)
 
         layout.addStretch()
+        layout.addLayout(bottom_layout)
 
         # Set minimum size
         self.setMinimumWidth(180)
