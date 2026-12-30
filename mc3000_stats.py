@@ -45,8 +45,8 @@ class PhaseStats:
     i_end: float
     capacity_mah: float
     energy_wh: float
-    # Values as last read from the charger within the phase (cumulative
-    # counters reported by the device; work time since program start)
+    # Values as last read from the charger within the phase (the device
+    # resets its capacity/energy/work-time counters at every phase start)
     capacity_last_mah: float
     energy_last_wh: float
     work_time_s: float
@@ -222,20 +222,15 @@ class CycleStatsDialog(QDialog):
         from_charger = self.mode_combo.currentIndex() == self.MODE_CHARGER
         dark = self.palette().color(QPalette.Window).lightness() < 128
         tints = self.TINTS["dark" if dark else "light"]
-        prev_work_time = None
         for row, phase in enumerate(phases):
             if from_charger:
                 capacity = phase.capacity_last_mah
                 energy = phase.energy_last_wh
-                if prev_work_time is None:
-                    time_s = phase.work_time_s
-                else:
-                    time_s = phase.work_time_s - prev_work_time
+                time_s = phase.work_time_s
             else:
                 capacity = phase.capacity_mah
                 energy = phase.energy_wh
                 time_s = phase.duration_s
-            prev_work_time = phase.work_time_s
             values = [
                 ("Chg" if phase.kind == "chg" else "Dchg", Qt.AlignCenter),
                 (format_hms(time_s), Qt.AlignCenter),

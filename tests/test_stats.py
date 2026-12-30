@@ -178,9 +178,9 @@ def test_dialog_table_content(monkeypatch):
     assert dialog.table.item(1, 0).text() == "Dchg"
     # Default "From charger": the device's last values and work-time deltas
     assert dialog.mode_combo.currentText() == "From charger"
-    assert dialog.table.item(0, 1).text() == "0:00:10"
-    assert dialog.table.item(1, 1).text() == "0:00:30"  # 40 - 10
-    assert dialog.table.item(2, 1).text() == "0:00:15"  # 55 - 40
+    assert dialog.table.item(0, 1).text() == "0:00:10"  # last work time
+    assert dialog.table.item(1, 1).text() == "0:00:40"  # resets per phase
+    assert dialog.table.item(2, 1).text() == "0:00:55"
     assert dialog.table.item(0, 2).text() == "4.000"
     assert dialog.table.item(0, 5).text() == "0.480"
     assert dialog.table.item(1, 4).text() == "-1.200"

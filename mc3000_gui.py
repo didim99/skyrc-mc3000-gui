@@ -496,11 +496,9 @@ class SlotWidget(QGroupBox):
 
         # Battery name + statistics button (bottom right corner)
         bottom_layout = QHBoxLayout()
-        bottom_layout.addStretch()
         self.battery_name_edit = QLineEdit()
         self.battery_name_edit.setPlaceholderText("Battery name")
-        self.battery_name_edit.setMinimumWidth(110)
-        bottom_layout.addWidget(self.battery_name_edit)
+        bottom_layout.addWidget(self.battery_name_edit, 1)
         if STATS_AVAILABLE and GRAPHS_AVAILABLE:
             self.stats_btn = QPushButton("Stats")
             self.stats_btn.setFixedWidth(56)
