@@ -672,7 +672,7 @@ def write_session_export(dir_path: str, histories: Sequence[HistorySource],
             "battery_name": (battery_names[slot] or None)
             if slot < len(battery_names) else None,
             "settings": slot_settings_to_dict(slot_settings)
-            if slot_settings is not None else None,
+            if slot_settings is not None else None
         }
 
     metadata = {
@@ -682,9 +682,9 @@ def write_session_export(dir_path: str, histories: Sequence[HistorySource],
         "device": session_info.get("device"),
         # Legends for all coded values (CSV status column + slot settings)
         "value_maps": VALUE_MAPS,
-        "slots": slots_meta,
+        "slots": slots_meta
     }
     with open(directory / "metadata.json", 'w', encoding='utf-8') as f:
-        json.dump(metadata, f, indent=2)
+        json.dump(metadata, f, indent=2, ensure_ascii=False)
         f.write('\n')
     return metadata
