@@ -5,6 +5,28 @@
 
 Cross-platform Python GUI for monitoring and controlling the SKYRC MC3000 battery charger.
 
+## What's new in 1.10.0
+
+- **Session export**: "Export..." offers a session folder - one CSV per
+  recorded slot plus a `metadata.json` with the per-slot charger settings,
+  profile and battery names, a legend for every coded value, and device
+  info - next to the classic single-file CSV.
+- **ZIP compression**: a "Compress" checkbox next to the export mode packs
+  the single CSV or the whole session folder (as one root directory) into
+  a zip archive; the uncompressed files are removed afterwards.
+- **Background export**: writing (and compressing) large exports no longer
+  freezes the window.
+- **Slot settings on connect**: the settings of all four slots are read in
+  the background right after connecting, so a session export always has
+  them.
+- **Cycle statistics**: a "Stats" button on every slot card opens a table
+  with one row per continuous charging/discharging phase (time, start/end
+  voltage and current, accumulated capacity and energy) - with the values
+  either as reported by the charger or calculated, and charge/discharge
+  rows tinted green/red.
+- **Battery names**: a text field per slot feeds the session metadata and
+  the statistics dialog title.
+
 ## What's new in 1.9
 
 - **Internal resistance, energy, average voltage** per slot (USB `0x55`
@@ -19,12 +41,6 @@ Cross-platform Python GUI for monitoring and controlling the SKYRC MC3000 batter
   on a new program) and **CSV export** of all slots.
 - **Start preview**: "Start" shows what each slot will do and resets
   finished slots automatically (stop, then start).
-- **Session export**: "Export..." writes a session folder - one CSV per used
-  slot plus a `metadata.json` with the per-slot charger settings, profile
-  names and device info - next to the classic single-file CSV.
-- **Cycle statistics**: a "Stats" button on every slot card opens a table
-  with one row per continuous charging/discharging phase (time, start/end
-  voltage and current, accumulated capacity and energy).
 - **Configure dialog**: unread slots are flagged, restart voltage "OFF" is
   shown, device values are no longer clamped by the spin box ranges,
   settings not used by the selected chemistry/mode are greyed out.
@@ -119,6 +135,11 @@ The graphs panel has an "Export..." button with two modes:
   Coded settings values are explained by the `value_maps` legend
   (battery type, operation mode keyed by battery type code, cycle mode).
 - **Single CSV**: the previous behavior - one file with all slots.
+
+Between the mode selector and the button, a "Compress" checkbox (on by
+default in session mode, off for the single CSV) packs the result into a
+zip archive instead: the single CSV as one file, the session as one root
+folder holding the CSVs and metadata.json.
 
 The file writing runs in a background thread, so exporting a long session
 (up to 48 h per slot) does not freeze the window.

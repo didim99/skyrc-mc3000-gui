@@ -10,6 +10,8 @@ per-slot tabs. It can be exported as CSV.
 """
 
 import csv
+import tempfile
+import zipfile
 import json
 import time
 from datetime import datetime
@@ -440,6 +442,11 @@ class GraphTabWidget(QTabWidget):
         self.export_mode_combo.addItem("Session CSV+JSON")
         self.export_mode_combo.addItem("Single CSV")
         corner_layout.addWidget(self.export_mode_combo)
+        self.compress_check = QCheckBox("Compress")
+        self.compress_check.setChecked(True)  # default of the session mode
+        self.export_mode_combo.currentIndexChanged.connect(
+            self._on_export_mode_changed)
+        corner_layout.addWidget(self.compress_check)
         self.export_btn = QPushButton("Export...")
         self.export_btn.clicked.connect(self._on_export_clicked)
         corner_layout.addWidget(self.export_btn)
@@ -497,6 +504,10 @@ class GraphTabWidget(QTabWidget):
         else:
             self._export_single_dialog()
 
+    def _on_export_mode_changed(self, index: int) -> None:
+        """Each mode has its own Compress default."""
+        self.compress_check.setChecked(index == 0)
+
     def _guard_has_data(self) -> bool:
         if not any(len(h) for h in self.histories):
             QMessageBox.information(self, "Export", "No data recorded yet.")
@@ -506,30 +517,57 @@ class GraphTabWidget(QTabWidget):
     def _export_single_dialog(self) -> None:
         if not self._guard_has_data():
             return
-        default = f"mc3000_{datetime.now():%Y-%m-%d_%H%M}.csv"
-        path, _ = QFileDialog.getSaveFileName(self, "Export CSV", default, "CSV files (*.csv)")
-        if not path:
-            return
         snapshots = [HistorySnapshot(h) for h in self.histories]
-        self._start_export(
-            "Export CSV",
-            lambda: write_csv_file(path, snapshots),
-            lambda rows: f"{rows} rows written to\n{path}")
+        if self.compress_check.isChecked():
+            default = f"mc3000_{datetime.now():%Y-%m-%d_%H%M}.zip"
+            path, _ = QFileDialog.getSaveFileName(self, "Export CSV", default,
+                                                  "ZIP archive (*.zip)")
+            if not path:
+                return
+            if not path.lower().endswith('.zip'):
+                path += '.zip'
+            self._start_export(
+                "Export CSV",
+                lambda: write_csv_zip(path, snapshots),
+                lambda rows: f"{rows} rows written to\n{path}")
+        else:
+            default = f"mc3000_{datetime.now():%Y-%m-%d_%H%M}.csv"
+            path, _ = QFileDialog.getSaveFileName(self, "Export CSV", default,
+                                                  "CSV files (*.csv)")
+            if not path:
+                return
+            self._start_export(
+                "Export CSV",
+                lambda: write_csv_file(path, snapshots),
+                lambda rows: f"{rows} rows written to\n{path}")
 
     def _export_session_dialog(self) -> None:
         if not self._guard_has_data():
             return
-        default = f"mc3000_{datetime.now():%Y-%m-%d_%H%M}"
-        path, _ = QFileDialog.getSaveFileName(self, "Export Session", default)
-        if not path:
-            return
         # The provider may read GUI state - resolve it here, not in the worker
         info = self.session_info_provider() if self.session_info_provider else {}
         snapshots = [HistorySnapshot(h) for h in self.histories]
-        self._start_export(
-            "Export Session",
-            lambda: write_session_export(path, snapshots, info),
-            lambda metadata: self._describe_session_export(metadata, path))
+        if self.compress_check.isChecked():
+            default = f"mc3000_{datetime.now():%Y-%m-%d_%H%M}.zip"
+            path, _ = QFileDialog.getSaveFileName(self, "Export Session", default,
+                                                  "ZIP archive (*.zip)")
+            if not path:
+                return
+            if not path.lower().endswith('.zip'):
+                path += '.zip'
+            self._start_export(
+                "Export Session",
+                lambda: write_session_zip(path, snapshots, info),
+                lambda metadata: self._describe_session_export(metadata, path))
+        else:
+            default = f"mc3000_{datetime.now():%Y-%m-%d_%H%M}"
+            path, _ = QFileDialog.getSaveFileName(self, "Export Session", default)
+            if not path:
+                return
+            self._start_export(
+                "Export Session",
+                lambda: write_session_export(path, snapshots, info),
+                lambda metadata: self._describe_session_export(metadata, path))
 
     def _start_export(self, title: str, func, describe) -> None:
         """Run func in a background thread; describe(result) builds the
@@ -687,4 +725,49 @@ def write_session_export(dir_path: str, histories: Sequence[HistorySource],
     with open(directory / "metadata.json", 'w', encoding='utf-8') as f:
         json.dump(metadata, f, indent=2, ensure_ascii=False)
         f.write('\n')
+    return metadata
+
+
+def _zip_entries(zip_path: str, entries) -> None:
+    """Write (absolute path, archive name) pairs into a zip archive."""
+    with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zf:
+        for path, arcname in entries:
+            zf.write(str(path), arcname)
+
+
+def _zip_stem(zip_path: str) -> str:
+    """Base name for the content of an archive (never empty)."""
+    stem = Path(zip_path).stem
+    return stem or "mc3000_export"
+
+
+def write_csv_zip(zip_path: str, histories: Sequence[HistorySource]) -> int:
+    """Write all slot histories as one CSV compressed into a zip archive.
+
+    The archive contains a single CSV file named after the archive. Returns
+    the row count; the uncompressed file only exists in a temporary folder.
+    """
+    stem = _zip_stem(zip_path)
+    with tempfile.TemporaryDirectory() as tmp:
+        csv_path = Path(tmp) / f"{stem}.csv"
+        rows = write_csv_file(str(csv_path), histories)
+        _zip_entries(zip_path, [(csv_path, csv_path.name)])
+    return rows
+
+
+def write_session_zip(zip_path: str, histories: Sequence[HistorySource],
+                      session_info: Optional[Dict] = None) -> Dict:
+    """Export a session and compress it into a zip archive.
+
+    The archive contains one folder at its root (named after the archive)
+    holding the per-slot CSV files and metadata.json. Returns the metadata.
+    """
+    stem = _zip_stem(zip_path)
+    with tempfile.TemporaryDirectory() as tmp:
+        session_dir = Path(tmp) / stem
+        metadata = write_session_export(str(session_dir), histories,
+                                        session_info)
+        entries = [(path, f"{stem}/{path.name}")
+                   for path in sorted(session_dir.iterdir())]
+        _zip_entries(zip_path, entries)
     return metadata

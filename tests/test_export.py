@@ -25,7 +25,9 @@ from mc3000_graphs import (
     ExportWorker,
     GraphTabWidget,
     write_csv_file,
+    write_csv_zip,
     write_session_export,
+    write_session_zip,
 )
 from mc3000_backup import slot_settings_to_dict
 
@@ -377,3 +379,61 @@ def test_settings_worker_reads_in_background():
     assert len(received) == 1
     result = received[0]
     assert [s is not None for s in result] == [True, True, False, True]
+
+
+def test_write_csv_zip(tmp_path):
+    import zipfile
+
+    histories = [
+        filled_history(3),
+        filled_history(0),
+        filled_history(2),
+        filled_history(0),
+    ]
+    zip_path = tmp_path / "export.zip"
+    rows = write_csv_zip(str(zip_path), histories)
+    assert rows == 5
+    plain = tmp_path / "plain.csv"
+    write_csv_file(str(plain), histories)
+    with zipfile.ZipFile(zip_path) as zf:
+        assert zf.namelist() == ["export.csv"]
+        # Raw bytes: the CSV uses \r\n line endings (csv module default)
+        assert zf.read("export.csv") == plain.read_bytes()
+
+
+def test_write_session_zip_has_one_root_dir(tmp_path):
+    import zipfile
+
+    histories = [
+        filled_history(3),
+        filled_history(0),
+        filled_history(2),
+        filled_history(0),
+    ]
+    info = {
+        "settings": [make_settings(0), None, None, None],
+        "battery_names": ["Cell A", "", "", ""],
+    }
+    zip_path = tmp_path / "session.zip"
+    metadata = write_session_zip(str(zip_path), histories, info)
+    # The archive contains one directory at its root, no loose files
+    with zipfile.ZipFile(zip_path) as zf:
+        names = zf.namelist()
+        assert all(n.startswith("session/") for n in names)
+        assert "session/metadata.json" in names
+        assert "session/slot-1.csv" in names
+        assert "session/slot-3.csv" in names
+        assert set(metadata["slots"].keys()) == {"1", "3"}
+        meta = json.loads(zf.read("session/metadata.json").decode("utf-8"))
+    assert meta["slots"]["1"]["battery_name"] == "Cell A"
+
+
+def test_compress_checkbox_follows_mode():
+    app = QApplication.instance() or QApplication([])
+    widget = GraphTabWidget()
+    assert widget.compress_check.isChecked()  # session default
+    widget.export_mode_combo.setCurrentIndex(1)
+    assert not widget.compress_check.isChecked()  # single CSV default
+    widget.compress_check.setChecked(True)  # user override stays until switch
+    widget.export_mode_combo.setCurrentIndex(0)
+    assert widget.compress_check.isChecked()
