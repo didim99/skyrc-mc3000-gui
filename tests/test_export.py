@@ -15,6 +15,7 @@ from mc3000_protocol import (
     SlotData, SlotSettings, STATUS_CODES, ERROR_CODES,
     BATTERY_TYPES, OPERATION_MODES_BY_BATTERY, CYCLE_MODES
 )
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from mc3000_config import read_slot_settings_all
@@ -437,3 +438,52 @@ def test_compress_checkbox_follows_mode():
     widget.compress_check.setChecked(True)  # user override stays until switch
     widget.export_mode_combo.setCurrentIndex(0)
     assert widget.compress_check.isChecked()
+
+
+class FakeClock:
+    """time.time() stand-in advancing one second per call."""
+
+    def __init__(self, start=1000.0):
+        self.t = start
+
+    def __call__(self):
+        self.t += 1.0
+        return self.t
+
+
+def test_total_elapsed_label(monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    clock = FakeClock()
+    monkeypatch.setattr("time.time", clock)
+    widget = GraphTabWidget()
+    widget.resize(900, 300)
+    widget.show()
+    widget._update_elapsed_label()
+    assert not widget.elapsed_label.isVisible()  # nothing recorded yet
+    for i in range(3):
+        widget.update_data(0, make(1, cap=i, t=i))
+    widget._update_elapsed_label()
+    assert widget.elapsed_label.isVisible()
+    # Jump the clock to a fixed point 999 s after the first sample
+    monkeypatch.setattr("time.time", lambda: 2000.0)
+    widget._update_elapsed_label()
+    assert widget.elapsed_label.text() == "Total elapsed: 0:16:39"
+
+
+def test_total_elapsed_label_positioned_between_tabs_and_controls():
+    app = QApplication.instance() or QApplication([])
+    widget = GraphTabWidget()
+    widget.resize(900, 300)
+    widget.show()
+    app.processEvents()
+    for i in range(2):
+        widget.update_data(1, make(1, cap=i, t=i))
+    widget._update_elapsed_label()
+    bar = widget.tabBar()
+    corner = widget.cornerWidget(Qt.TopRightCorner)
+    label = widget.elapsed_label
+    assert label.isVisible()
+    assert label.x() > bar.x() + bar.width()
+    assert label.x() + label.width() < corner.x()
+    # vertically within the tab bar band
+    assert label.y() + label.height() <= bar.y() + bar.height() + 2

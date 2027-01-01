@@ -23,7 +23,11 @@ Cross-platform Python GUI for monitoring and controlling the SKYRC MC3000 batter
   with one row per continuous charging/discharging phase (time, start/end
   voltage and current, accumulated capacity and energy) - with the values
   either as reported by the charger or calculated, and charge/discharge
-  rows tinted green/red.
+  rows tinted green/red. The table can be copied or saved as CSV (with a
+  cycle index column), and "I start" is the current measured after the
+  charger's soft-start ramp instead of the first near-zero sample.
+- **Total elapsed** time since the first recorded sample, shown in the
+  graphs header.
 - **Battery names**: a text field per slot feeds the session metadata and
   the statistics dialog title.
 

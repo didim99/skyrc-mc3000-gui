@@ -12,7 +12,10 @@ from PySide6.QtWidgets import QApplication
 
 from mc3000_protocol import SlotData
 from mc3000_graphs import SlotDataHistory
-from mc3000_stats import compute_phase_stats, format_hms, CycleStatsDialog
+from mc3000_stats import (
+    compute_phase_stats, format_hms,
+    default_export_name, CycleStatsDialog
+)
 
 
 def make(status, cap=0, v_mv=4000, i_ma=500, e_mwh=1500, wt_s=10):
@@ -276,3 +279,81 @@ def test_slot_widget_battery_name():
     assert widget.battery_name_edit.placeholderText() == "Battery name"
     widget.battery_name_edit.setText("  Eneloop AA  ")
     assert widget.battery_name() == "Eneloop AA"
+
+
+def test_start_current_after_soft_start(monkeypatch):
+    # The charger ramps the current from ~0 to its plateau; "I start" is the
+    # value at the end of that ramp, not the first (near-zero) sample
+    h = filled(
+        monkeypatch,
+        [
+            (1, 0, 4000, 0, 1500, 0),
+            (1, 5, 4050, 200, 1600, 1),
+            (1, 10, 4100, 500, 1700, 2),
+            (1, 15, 4150, 500, 1750, 3),
+        ],
+    )
+    phases = compute_phase_stats(h)
+    assert phases[0].i_start == pytest.approx(0.5)
+
+
+def test_start_current_negative_ramp(monkeypatch):
+    h = filled(
+        monkeypatch,
+        [
+            (2, 0, 4100, 0, 1500, 0),
+            (2, 5, 4050, -300, 1600, 1),
+            (2, 10, 4000, -1200, 1700, 2),
+            (2, 15, 3950, -1200, 1750, 3),
+        ],
+    )
+    phases = compute_phase_stats(h)
+    assert phases[0].i_start == pytest.approx(-1.2)
+
+
+def test_start_current_zero_phase(monkeypatch):
+    h = filled(monkeypatch, [(1, 0, 4000, 0, 1500, 0), (1, 5, 4050, 0, 1550, 1)])
+    phases = compute_phase_stats(h)
+    assert phases[0].i_start == pytest.approx(0.0)
+
+
+def test_default_export_name():
+    base = default_export_name()
+    assert base.startswith("mc3000_")
+    assert "_" not in base[7:8]
+    assert default_export_name(1, "Eneloop XX").startswith(base)
+    assert default_export_name(1, "Eneloop XX") != base  # slot suffix added
+    name = default_export_name(0, "")
+    assert name.startswith(base + "_1")  # no trailing separator
+    name = default_export_name(2, "Bad/Name:2")
+    assert "Bad" in name and "/" not in name and ":" not in name
+
+
+def test_dialog_csv_text(monkeypatch):
+    _app()
+    h = filled(monkeypatch, SEQUENCE)
+    dialog = CycleStatsDialog(0, h)
+    text = dialog._csv_text()
+    lines = text.strip().splitlines()
+    assert (
+        lines[0]
+        == "cycle,type,time_s,v_start,v_end,i_start,i_end,capacity_mah,energy_wh"
+    )
+    assert len(lines) == 4
+    assert lines[1].startswith("1,chg,10,")
+    assert lines[2].startswith("2,dchg,40,")
+    assert lines[3].startswith("3,chg,55,")
+    dialog.mode_combo.setCurrentIndex(1)
+    lines = dialog._csv_text().strip().splitlines()
+    assert lines[1].startswith("1,chg,2,")
+    # both buttons exist
+    assert dialog.copy_csv_btn.text() == "Copy CSV"
+    assert dialog.save_csv_btn.text() == "Save CSV..."
+
+
+def test_dialog_csv_text_empty():
+    _app()
+    dialog = CycleStatsDialog(0, SlotDataHistory())
+    assert dialog._csv_text().strip().splitlines() == [
+        "cycle,type,time_s,v_start,v_end,i_start,i_end,capacity_mah,energy_wh"
+    ]

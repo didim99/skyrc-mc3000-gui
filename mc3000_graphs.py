@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QMessageBox,
 )
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 
 import numpy as np
 import pyqtgraph as pg
@@ -39,7 +39,7 @@ from mc3000_protocol import (
     SlotData, STATUS_CODES, ERROR_CODES, BATTERY_TYPES,
     OPERATION_MODES_BY_BATTERY, CYCLE_MODES,
 )
-from mc3000_stats import format_hms
+from mc3000_stats import format_hms, default_export_name
 
 # Configure pyqtgraph
 pg.setConfigOptions(antialias=True, background='w', foreground='k')
@@ -452,6 +452,42 @@ class GraphTabWidget(QTabWidget):
         corner_layout.addWidget(self.export_btn)
         self.setCornerWidget(corner, Qt.TopRightCorner)
 
+        # "Total elapsed" label, centered in the free header space between
+        # the tabs and the export controls (overlay child of this widget)
+        self.elapsed_label = QLabel("Total elapsed: 0:00:00", self)
+        self.elapsed_label.hide()
+        self._elapsed_timer = QTimer(self)
+        self._elapsed_timer.setInterval(1000)
+        self._elapsed_timer.timeout.connect(self._update_elapsed_label)
+        self._elapsed_timer.start()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._update_elapsed_label()
+
+    def _update_elapsed_label(self):
+        """Elapsed time since the first recorded sample of any slot."""
+        starts = [h.start_time for h in self.histories
+                  if h.start_time is not None]
+        if not starts:
+            self.elapsed_label.hide()
+            return
+        elapsed = time.time() - min(starts)
+        self.elapsed_label.setText(f"Total elapsed: {format_hms(elapsed)}")
+        self.elapsed_label.adjustSize()
+        bar = self.tabBar()
+        corner = self.cornerWidget(Qt.TopRightCorner)
+        x0 = bar.x() + bar.width() + 8
+        x1 = (corner.x() - 8) if corner is not None else self.width() - 8
+        if x1 - x0 < self.elapsed_label.width():
+            self.elapsed_label.hide()
+            return
+        self.elapsed_label.move(
+            (x0 + x1 - self.elapsed_label.width()) // 2,
+            bar.y() + (bar.height() - self.elapsed_label.height()) // 2)
+        self.elapsed_label.show()
+        self.elapsed_label.raise_()
+
     def apply_theme(self, dark: bool) -> None:
         """Switch all plots between light and dark colours."""
         bg, fg = ((30, 30, 30), (220, 220, 220)) if dark else ('w', 'k')
@@ -482,6 +518,7 @@ class GraphTabWidget(QTabWidget):
             return
         if self.histories[slot].add_data(data) and self.isVisible():
             self._refresh_visible(slot)
+        self._update_elapsed_label()
 
     def clear_slot(self, slot: int) -> None:
         self.histories[slot].clear()
@@ -491,6 +528,7 @@ class GraphTabWidget(QTabWidget):
         for h in self.histories:
             h.clear()
         self._refresh_visible()
+        self._update_elapsed_label()
 
     # --- CSV export (widget API) ------------------------------------
 
@@ -519,7 +557,7 @@ class GraphTabWidget(QTabWidget):
             return
         snapshots = [HistorySnapshot(h) for h in self.histories]
         if self.compress_check.isChecked():
-            default = f"mc3000_{datetime.now():%Y-%m-%d_%H%M}.zip"
+            default = default_export_name() + ".zip"
             path, _ = QFileDialog.getSaveFileName(self, "Export CSV", default,
                                                   "ZIP archive (*.zip)")
             if not path:
@@ -531,7 +569,7 @@ class GraphTabWidget(QTabWidget):
                 lambda: write_csv_zip(path, snapshots),
                 lambda rows: f"{rows} rows written to\n{path}")
         else:
-            default = f"mc3000_{datetime.now():%Y-%m-%d_%H%M}.csv"
+            default = default_export_name() + ".csv"
             path, _ = QFileDialog.getSaveFileName(self, "Export CSV", default,
                                                   "CSV files (*.csv)")
             if not path:
@@ -548,7 +586,7 @@ class GraphTabWidget(QTabWidget):
         info = self.session_info_provider() if self.session_info_provider else {}
         snapshots = [HistorySnapshot(h) for h in self.histories]
         if self.compress_check.isChecked():
-            default = f"mc3000_{datetime.now():%Y-%m-%d_%H%M}.zip"
+            default = default_export_name() + ".zip"
             path, _ = QFileDialog.getSaveFileName(self, "Export Session", default,
                                                   "ZIP archive (*.zip)")
             if not path:
@@ -560,7 +598,7 @@ class GraphTabWidget(QTabWidget):
                 lambda: write_session_zip(path, snapshots, info),
                 lambda metadata: self._describe_session_export(metadata, path))
         else:
-            default = f"mc3000_{datetime.now():%Y-%m-%d_%H%M}"
+            default = default_export_name()
             path, _ = QFileDialog.getSaveFileName(self, "Export Session", default)
             if not path:
                 return
