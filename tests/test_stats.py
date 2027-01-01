@@ -337,7 +337,7 @@ def test_dialog_csv_text(monkeypatch):
     lines = text.strip().splitlines()
     assert (
         lines[0]
-        == "cycle,type,time_s,v_start,v_end,i_start,i_end,capacity_mah,energy_wh"
+        == "cycle,type,time_s,v_start_v,v_end_v,i_start_a,i_end_a,capacity_mah,energy_wh"
     )
     assert len(lines) == 4
     assert lines[1].startswith("1,chg,10,")
@@ -355,5 +355,5 @@ def test_dialog_csv_text_empty():
     _app()
     dialog = CycleStatsDialog(0, SlotDataHistory())
     assert dialog._csv_text().strip().splitlines() == [
-        "cycle,type,time_s,v_start,v_end,i_start,i_end,capacity_mah,energy_wh"
+        "cycle,type,time_s,v_start_v,v_end_v,i_start_a,i_end_a,capacity_mah,energy_wh"
     ]
