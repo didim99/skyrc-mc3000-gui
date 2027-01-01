@@ -9,29 +9,24 @@ The history of a slot covers the whole run of a program (up to 48 h at
 per-slot tabs. It can be exported as CSV.
 """
 
-import csv
 import time
-from datetime import datetime
-from typing import Optional, Dict, List
+from typing import Callable, Optional, Dict, List
 
 from PySide6.QtWidgets import (
-    QWidget,
-    QVBoxLayout,
-    QHBoxLayout,
-    QTabWidget,
-    QComboBox,
-    QLabel,
-    QCheckBox,
-    QPushButton,
-    QFileDialog,
-    QMessageBox,
+    QWidget, QVBoxLayout, QHBoxLayout, QTabWidget,
+    QLabel, QPushButton, QComboBox, QCheckBox
 )
 from PySide6.QtCore import Qt
 
 import numpy as np
 import pyqtgraph as pg
 
-from mc3000_protocol import SlotData
+from mc3000_protocol import (
+    SlotData, STATUS_CHARGING, STATUS_DISCHARGING,
+    STATUS_RESTING, STATUS_FINISHED
+)
+from mc3000_export import ExportBar
+from mc3000_stats import format_hms
 
 # Configure pyqtgraph
 pg.setConfigOptions(antialias=True, background='w', foreground='k')
@@ -44,9 +39,7 @@ SLOT_COLORS = [
     (214, 39, 40),    # Red
 ]
 
-# Statuses that mean "a program is running" (charging, discharging, resting)
-ACTIVE_STATUSES = (1, 2, 3)
-STATUS_FINISHED = 4
+ACTIVE_STATUSES = (STATUS_CHARGING, STATUS_DISCHARGING, STATUS_RESTING)
 
 # 48 hours at one sample per second
 DEFAULT_MAX_POINTS = 48 * 3600
@@ -64,23 +57,6 @@ METRICS = [
 ]
 METRIC_KEYS = [m[0] for m in METRICS]
 
-CSV_COLUMNS = [
-    ('slot', 'slot'),
-    ('timestamp', 'timestamp'),
-    ('elapsed_s', 'time'),
-    ('work_time_s', 'work_time'),
-    ('status', 'status'),
-    ('voltage_v', 'voltage'),
-    ('current_a', 'current'),
-    ('capacity_mah', 'capacity'),
-    ('energy_wh', 'energy'),
-    ('power_w', 'power'),
-    ('battery_temp_c', 'temperature'),
-    ('charger_temp_c', 'internal_temp'),
-    ('resistance_mohm', 'resistance'),
-    ('avg_voltage_v', 'avg_voltage'),
-]
-
 
 class TimeAxisItem(pg.AxisItem):
     """X axis showing elapsed seconds as H:MM:SS."""
@@ -91,15 +67,7 @@ class TimeAxisItem(pg.AxisItem):
         self.enableAutoSIPrefix(False)
 
     def tickStrings(self, values, scale, spacing):
-        out = []
-        for v in values:
-            v = int(round(v))
-            sign = '-' if v < 0 else ''
-            v = abs(v)
-            h, rem = divmod(v, 3600)
-            m, s = divmod(rem, 60)
-            out.append(f"{sign}{h}:{m:02d}:{s:02d}")
-        return out
+        return [format_hms(v) for v in values]
 
 
 class SlotDataHistory:
@@ -348,7 +316,8 @@ class MultiSlotGraphWidget(QWidget):
 class GraphTabWidget(QTabWidget):
     """Tabbed widget containing the combined view and one tab per slot."""
 
-    def __init__(self, parent: Optional[QWidget] = None, max_points: int = DEFAULT_MAX_POINTS):
+    def __init__(self, parent: Optional[QWidget] = None, max_points: int = DEFAULT_MAX_POINTS,
+                 session_info_provider: Optional[Callable[[], Dict]] = None):
         super().__init__(parent)
         self.histories: List[SlotDataHistory] = [SlotDataHistory(max_points) for _ in range(4)]
 
@@ -363,9 +332,42 @@ class GraphTabWidget(QTabWidget):
             self.slot_graphs.append(graph)
             self.addTab(graph, f"Slot {i + 1}")
 
-        self.export_btn = QPushButton("Export CSV...")
-        self.export_btn.clicked.connect(self.export_csv_dialog)
-        self.setCornerWidget(self.export_btn, Qt.TopRightCorner)
+        self.export_bar = ExportBar(self.histories, session_info_provider)
+        self.setCornerWidget(self.export_bar, Qt.TopRightCorner)
+
+        # "Total elapsed" label, centered in the free header space between
+        # the tabs and the export controls (overlay child of this widget)
+        self.elapsed_label = QLabel("Total elapsed: 0:00:00", self)
+        self.elapsed_label.hide()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._update_elapsed_label()
+
+    def _update_elapsed_label(self):
+        """Total time of the current record: from the first to the last
+        recorded sample - it only grows while data is being recorded."""
+        active = [h for h in self.histories if len(h)]
+        if not active:
+            self.elapsed_label.hide()
+            return
+        start = min(h.start_time for h in active)
+        last = max(h.get_arrays()['wall'][-1] for h in active)
+        elapsed = last - start
+        self.elapsed_label.setText(f"Total elapsed: {format_hms(elapsed)}")
+        self.elapsed_label.adjustSize()
+        bar = self.tabBar()
+        corner = self.cornerWidget(Qt.TopRightCorner)
+        x0 = bar.x() + bar.width() + 8
+        x1 = (corner.x() - 8) if corner is not None else self.width() - 8
+        if x1 - x0 < self.elapsed_label.width():
+            self.elapsed_label.hide()
+            return
+        self.elapsed_label.move(
+            (x0 + x1 - self.elapsed_label.width()) // 2,
+            bar.y() + (bar.height() - self.elapsed_label.height()) // 2)
+        self.elapsed_label.show()
+        self.elapsed_label.raise_()
 
     def apply_theme(self, dark: bool) -> None:
         """Switch all plots between light and dark colours."""
@@ -397,6 +399,7 @@ class GraphTabWidget(QTabWidget):
             return
         if self.histories[slot].add_data(data) and self.isVisible():
             self._refresh_visible(slot)
+        self._update_elapsed_label()
 
     def clear_slot(self, slot: int) -> None:
         self.histories[slot].clear()
@@ -406,48 +409,4 @@ class GraphTabWidget(QTabWidget):
         for h in self.histories:
             h.clear()
         self._refresh_visible()
-
-    # --- CSV export -------------------------------------------------
-
-    def export_csv(self, path: str) -> int:
-        """Write all slot histories to one CSV file. Returns row count."""
-        rows = 0
-        with open(path, 'w', newline='', encoding='utf-8') as f:
-            writer = csv.writer(f)
-            writer.writerow([c for c, _ in CSV_COLUMNS])
-            for slot, history in enumerate(self.histories):
-                arrays = history.get_arrays()
-                for i in range(len(history)):
-                    row = []
-                    for col, key in CSV_COLUMNS:
-                        if key == 'slot':
-                            row.append(slot + 1)
-                        elif key == 'timestamp':
-                            row.append(datetime.fromtimestamp(arrays['wall'][i])
-                                       .isoformat(timespec='seconds'))
-                        else:
-                            v = arrays[key][i]
-                            if np.isnan(v):
-                                row.append('')
-                            elif key in ('time', 'work_time', 'status', 'capacity', 'resistance'):
-                                row.append(int(v))
-                            else:
-                                row.append(f"{v:.4f}")
-                    writer.writerow(row)
-                    rows += 1
-        return rows
-
-    def export_csv_dialog(self) -> None:
-        if not any(len(h) for h in self.histories):
-            QMessageBox.information(self, "Export CSV", "No data recorded yet.")
-            return
-        default = f"mc3000_{datetime.now():%Y-%m-%d_%H%M}.csv"
-        path, _ = QFileDialog.getSaveFileName(self, "Export CSV", default, "CSV files (*.csv)")
-        if not path:
-            return
-        try:
-            rows = self.export_csv(path)
-        except OSError as e:
-            QMessageBox.critical(self, "Export CSV", f"Could not write file:\n{e}")
-            return
-        QMessageBox.information(self, "Export CSV", f"{rows} rows written to\n{path}")
+        self._update_elapsed_label()

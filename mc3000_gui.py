@@ -10,13 +10,13 @@ try:
     from importlib.metadata import version as _pkg_version
     __version__ = _pkg_version("skyrc-mc3000-gui")
 except Exception:  # running from a source checkout
-    __version__ = "1.9.1"
+    __version__ = "1.10.0"
 
 import sys
 import time
 import logging
 import asyncio
-from typing import Optional, List, Union
+from typing import Optional, List
 
 from PySide6.QtWidgets import (
     QApplication,
@@ -27,11 +27,11 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QLabel,
     QComboBox,
+    QLineEdit,
     QPushButton,
     QFrame,
     QGroupBox,
     QMessageBox,
-    QProgressBar,
     QStatusBar,
     QSplitter,
     QCheckBox,
@@ -42,13 +42,19 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QDialogButtonBox,
 )
-from PySide6.QtCore import Qt, QTimer, Signal, QThread, Slot
-from PySide6.QtGui import QFont, QPalette, QColor
+from PySide6.QtCore import Qt, Signal, QThread, Slot
+from PySide6.QtGui import QFont, QColor
 
 from mc3000_usb import MC3000USB, MC3000USBError, MC3000PermissionError
-from mc3000_protocol import SlotData, STATUS_CODES
+from mc3000_protocol import SlotData, SlotSettings
 from mc3000_start import plan_start, ACTIVE, EMPTY_SLOT_MV
 from mc3000_theme import ThemeManager, THEME_MODES, THEME_LABELS
+
+try:
+    from mc3000_stats import CycleStatsDialog
+    STATS_AVAILABLE = True
+except ImportError:
+    STATS_AVAILABLE = False
 
 # Try to import BLE module (optional dependency)
 try:
@@ -244,6 +250,31 @@ class USBPollWorker(QThread):
                 if remaining <= 0:
                     break
                 time.sleep(min(remaining, 0.1))
+
+
+class SlotSettingsWorker(QThread):
+    """Reads the settings of all four slots in the background.
+
+    The session export stores the charger settings per slot; they are read
+    right after connecting so an export always has them, without the user
+    having to open the Configure dialog first. USB access is serialised by
+    the lock inside MC3000USB, so this is safe next to the poll worker.
+    """
+
+    settings_ready = Signal(list)  # List[Optional[SlotSettings]], len 4
+
+    def __init__(self, usb: MC3000USB, parent=None):
+        super().__init__(parent)
+        self._usb = usb
+
+    def run(self) -> None:
+        from mc3000_config import read_slot_settings_all
+        try:
+            result = read_slot_settings_all(self._usb)
+        except Exception as e:  # never let the thread die silently
+            logger.error(f"Slot settings read failed: {e}")
+            result = [None] * 4
+        self.settings_ready.emit(result)
 
 
 class DeviceSelectionDialog(QDialog):
@@ -449,6 +480,8 @@ class DeviceSelectionDialog(QDialog):
 class SlotWidget(QGroupBox):
     """Widget displaying data for a single charger slot."""
 
+    stats_requested = Signal(int)
+
     def __init__(self, slot_number: int, parent: Optional[QWidget] = None):
         super().__init__(f"Slot {slot_number + 1}", parent)
         self.slot_number = slot_number
@@ -459,6 +492,18 @@ class SlotWidget(QGroupBox):
         """Set up the widget UI."""
         layout = QVBoxLayout(self)
         layout.setSpacing(4)
+
+        # Battery name + statistics button (bottom right corner)
+        bottom_layout = QHBoxLayout()
+        self.battery_name_edit = QLineEdit()
+        self.battery_name_edit.setPlaceholderText("Battery name")
+        bottom_layout.addWidget(self.battery_name_edit, 1)
+        if STATS_AVAILABLE and GRAPHS_AVAILABLE:
+            self.stats_btn = QPushButton("Stats")
+            self.stats_btn.setFixedWidth(56)
+            self.stats_btn.clicked.connect(
+                lambda: self.stats_requested.emit(self.slot_number))
+            bottom_layout.addWidget(self.stats_btn)
 
         # Status indicator
         self.status_frame = QFrame()
@@ -555,6 +600,7 @@ class SlotWidget(QGroupBox):
         layout.addLayout(measurements_layout)
 
         layout.addStretch()
+        layout.addLayout(bottom_layout)
 
         # Set minimum size
         self.setMinimumWidth(180)
@@ -568,6 +614,10 @@ class SlotWidget(QGroupBox):
         font.setStyleHint(QFont.Monospace)
         label.setFont(font)
         return label
+
+    def battery_name(self) -> str:
+        """User-entered battery name of this slot (stripped)."""
+        return self.battery_name_edit.text().strip()
 
     def update_data(self, data: Optional[SlotData]):
         """Update the widget with new slot data."""
@@ -661,6 +711,15 @@ class MainWindow(QMainWindow):
         # USB polling runs in a worker thread (like BLE)
         self.usb_poll_worker: Optional[USBPollWorker] = None
         self._usb_slot_cache: List[Optional[SlotData]] = [None] * 4
+        # Background read of all slot settings right after connecting
+        self._settings_worker: Optional[SlotSettingsWorker] = None
+        # One statistics dialog per slot (reused on repeated clicks)
+        self._stats_dialogs: dict = {}
+        # Last known slot settings (from start preview / config dialog) and
+        # the profile name each slot was configured from; used by the
+        # session export (see _session_info).
+        self._slot_settings: List[Optional[SlotSettings]] = [None] * 4
+        self._slot_profiles: List[Optional[str]] = [None] * 4
 
         self.theme = ThemeManager(QApplication.instance())
         self._setup_ui()
@@ -769,6 +828,7 @@ class MainWindow(QMainWindow):
         self.slot_widgets: List[SlotWidget] = []
         for i in range(4):
             slot_widget = SlotWidget(i)
+            slot_widget.stats_requested.connect(self._on_stats_requested)
             self.slot_widgets.append(slot_widget)
             slots_layout.addWidget(slot_widget)
 
@@ -777,7 +837,8 @@ class MainWindow(QMainWindow):
         # Graph widget (if available)
         self.graph_widget = None
         if GRAPHS_AVAILABLE:
-            self.graph_widget = GraphTabWidget()
+            self.graph_widget = GraphTabWidget(
+                session_info_provider=self._session_info)
             self.graph_widget.setMinimumHeight(200)
             self.splitter.addWidget(self.graph_widget)
             # Set initial splitter sizes (slots:graphs = 2:3)
@@ -814,6 +875,23 @@ class MainWindow(QMainWindow):
             return self.mc3000.is_connected()
         return False
 
+    def _session_info(self) -> dict:
+        """Context for the session export: cached slot settings, profile
+        names and device information."""
+        device = None
+        if self._is_connected():
+            device = {
+                "transport": self.transport_type,
+                "firmware_version": self.mc3000.firmware_version
+                if self.mc3000 else None,
+            }
+        return {
+            "settings": self._slot_settings,
+            "profile_names": self._slot_profiles,
+            "battery_names": [w.battery_name() for w in self.slot_widgets],
+            "device": device,
+        }
+
     def _on_config_clicked(self):
         """Open the slot configuration dialog."""
         if CONFIG_AVAILABLE and self._is_connected():
@@ -821,6 +899,11 @@ class MainWindow(QMainWindow):
             if self.transport_type == TRANSPORT_USB:
                 dialog = SlotConfigDialog(self.mc3000, self)
                 dialog.exec()
+                for i in range(4):
+                    if dialog.slot_settings[i] is not None:
+                        self._slot_settings[i] = dialog.slot_settings[i]
+                    if dialog.profile_names[i] is not None:
+                        self._slot_profiles[i] = dialog.profile_names[i]
             else:
                 QMessageBox.information(
                     self,
@@ -864,6 +947,8 @@ class MainWindow(QMainWindow):
                 if d is not None and d.status not in ACTIVE and d.voltage_mv >= EMPTY_SLOT_MV:
                     try:
                         settings[i] = self.mc3000.get_slot_settings(i, tries=1)
+                        if settings[i] is not None:
+                            self._slot_settings[i] = settings[i]
                     except Exception:
                         settings[i] = None
         finally:
@@ -960,6 +1045,10 @@ class MainWindow(QMainWindow):
 
             # Start polling in background thread
             self._start_usb_worker()
+            # Read the slot settings for the session export (fresh device:
+            # drop settings that may belong to a previous charger)
+            self._slot_settings = [None] * 4
+            self._start_settings_worker()
 
         except MC3000PermissionError as e:
             msg = QMessageBox(self)
@@ -1064,6 +1153,43 @@ class MainWindow(QMainWindow):
         self.usb_poll_worker.response_restored.connect(self._on_usb_response_restored)
         self.usb_poll_worker.poll_error.connect(self._on_usb_poll_error)
         self.usb_poll_worker.start()
+
+    def _start_settings_worker(self) -> None:
+        """Read all slot settings in the background for the export metadata."""
+        if self._settings_worker is not None and self._settings_worker.isRunning():
+            return
+        self._settings_worker = SlotSettingsWorker(self.mc3000)
+        self._settings_worker.settings_ready.connect(self._on_slot_settings_read)
+        self._settings_worker.start()
+
+    def _on_slot_settings_read(self, settings: list) -> None:
+        """Store the settings read after connecting; report read failures."""
+        self._slot_settings = list(settings)
+        read_count = sum(1 for s in settings if s is not None)
+        if read_count == 4:
+            self.status_bar.showMessage("Slot settings loaded (4/4)")
+        else:
+            self.status_bar.showMessage(
+                f"Slot settings: {read_count}/4 slots read - the export metadata "
+                "will contain null for unread slots")
+
+    def _on_stats_requested(self, slot: int) -> None:
+        """Show (or raise) the cycle statistics dialog of a slot."""
+        if not (STATS_AVAILABLE and GRAPHS_AVAILABLE and self.graph_widget):
+            return
+        if not 0 <= slot < 4:
+            return
+        dialog = self._stats_dialogs.get(slot)
+        battery_name = self.slot_widgets[slot].battery_name()
+        if dialog is None:
+            dialog = CycleStatsDialog(slot, self.graph_widget.histories[slot],
+                                      battery_name=battery_name, parent=self)
+            self._stats_dialogs[slot] = dialog
+        else:
+            dialog.set_battery_name(battery_name)
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
 
     def _stop_usb_worker(self):
         if self.usb_poll_worker is not None:

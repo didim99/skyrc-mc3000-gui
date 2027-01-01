@@ -4,19 +4,25 @@ MC3000 Slot Configuration
 Dialog and data structures for configuring MC3000 charger slots.
 """
 
-from dataclasses import dataclass, field
-from typing import Optional, List, Dict, Any
+from dataclasses import dataclass
+from typing import Optional, List, Dict, TYPE_CHECKING
 from enum import IntEnum
 
 from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QGridLayout,
-    QLabel, QComboBox, QSpinBox, QDoubleSpinBox,
-    QPushButton, QGroupBox, QTabWidget, QWidget,
-    QMessageBox, QFormLayout, QCheckBox, QInputDialog, QApplication,
+    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
+    QSpinBox, QPushButton, QGroupBox, QTabWidget, QWidget,
+    QMessageBox, QFormLayout, QInputDialog, QApplication
 )
 from PySide6.QtCore import Qt, Signal
 
-from mc3000_protocol import BATTERY_TYPES, OPERATION_MODES_LI, OPERATION_MODES_NI, OPERATION_MODES_ZN, SlotSettings
+from mc3000_protocol import BATTERY_TYPES, OPERATION_MODES_BY_BATTERY, SlotSettings
+
+import logging
+
+if TYPE_CHECKING:
+    from mc3000_usb import MC3000USB
+
+logger = logging.getLogger(__name__)
 
 # Try to import profiles module
 try:
@@ -62,6 +68,29 @@ def restart_voltage_is_off(battery_type: int, mv: int) -> bool:
     return not (rng[0] <= mv <= rng[1])
 
 
+def read_slot_settings_all(usb: "MC3000USB") -> List[Optional[SlotSettings]]:
+    """Read the settings of all four slots.
+
+    Gives up quickly on silent slots (the charger does not answer USB while
+    the SkyRC app shows live data). Returns a list of four entries, None
+    where a slot could not be read. All USB access is serialised by the
+    lock inside MC3000USB, so this is safe to call from a worker thread.
+    """
+    result: List[Optional[SlotSettings]] = [None] * 4
+    failures = 0
+    for i in range(4):
+        try:
+            settings = usb.get_slot_settings(i, tries=1 if failures else 2)
+            if settings:
+                result[i] = settings
+        except Exception as e:
+            logger.warning("Slot %d settings could not be read: %s", i, e)
+            # Continue with other slots
+        if result[i] is None:
+            failures += 1
+    return result
+
+
 class CycleMode(IntEnum):
     CHARGE_DISCHARGE = 0  # C>D
     CHARGE_DISCHARGE_CHARGE = 1  # C>D>C
@@ -95,12 +124,8 @@ class SlotConfig:
 
     def get_operation_modes(self) -> Dict[int, str]:
         """Get available operation modes for current battery type."""
-        if self.battery_type <= 2:  # Li batteries
-            return OPERATION_MODES_LI
-        elif self.battery_type in (3, 4, 6):  # Ni batteries
-            return OPERATION_MODES_NI
-        else:  # Zn/RAM
-            return OPERATION_MODES_ZN
+        return OPERATION_MODES_BY_BATTERY.get(
+            self.battery_type, OPERATION_MODES_BY_BATTERY[0])
 
     def get_voltage_limits(self) -> tuple:
         """Get min/max voltage limits for current battery type."""
@@ -222,6 +247,9 @@ class SlotConfigWidget(QWidget):
     def __init__(self, slot_number: int, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.slot_number = slot_number
+        # Optional callback: called with the profile name when a profile is
+        # applied to this slot via the combo box.
+        self.on_profile_applied = None
         self.config = SlotConfig(slot_number=slot_number)
         self._setup_ui()
         self._connect_signals()
@@ -675,6 +703,8 @@ class SlotConfigWidget(QWidget):
         config = pm.profile_to_config(profile_name, self.slot_number)
         if config:
             self.set_config(config)
+            if self.on_profile_applied:
+                self.on_profile_applied(profile_name)
         # Reset combo to "Select Profile" after applying
         self.profile_combo.blockSignals(True)
         self.profile_combo.setCurrentIndex(0)
@@ -692,6 +722,11 @@ class SlotConfigDialog(QDialog):
         self.setMinimumSize(580, 730)
         self.resize(620, 785)
         self._slot_read_ok = [False] * 4
+        # Last settings read from the charger (None until a read succeeds)
+        # and the profile name each slot was configured from (None if not
+        # from a profile). Read by MainWindow after the dialog closes.
+        self.slot_settings: List[Optional[SlotSettings]] = [None] * 4
+        self.profile_names: List[Optional[str]] = [None] * 4
         self._setup_ui()
         self._read_all_configs(show_message=False)
 
@@ -704,6 +739,8 @@ class SlotConfigDialog(QDialog):
 
         for i in range(4):
             widget = SlotConfigWidget(i)
+            widget.on_profile_applied = \
+                lambda name, i=i: self._record_profile(i, name)
             self.slot_widgets.append(widget)
             self.tab_widget.addTab(widget, f"Slot {i + 1}")
 
@@ -904,20 +941,12 @@ class SlotConfigDialog(QDialog):
 
     def _read_slots(self):
         """Read all four slots; give up quickly when the charger is silent."""
-        failures = 0
-        for i in range(4):
-            ok = False
-            try:
-                # After two silent slots the charger is most likely busy
-                # (SkyRC app live view) - do not keep the GUI waiting.
-                settings = self.mc3000.get_slot_settings(i, tries=1 if failures else 2)
-                if settings:
-                    self.slot_widgets[i].set_from_slot_settings(settings)
-                    ok = True
-            except Exception:
-                pass  # Continue with other slots
-            if not ok:
-                failures += 1
+        results = read_slot_settings_all(self.mc3000)
+        for i, settings in enumerate(results):
+            ok = settings is not None
+            if ok:
+                self.slot_widgets[i].set_from_slot_settings(settings)
+                self.slot_settings[i] = settings
             self._slot_read_ok[i] = ok
             self.tab_widget.setTabText(i, f"Slot {i + 1}" if ok else f"Slot {i + 1} (not read)")
 
@@ -972,6 +1001,11 @@ class SlotConfigDialog(QDialog):
                 config = self.profile_manager.profile_to_config(profile_name, current_slot)
                 if config:
                     self.slot_widgets[current_slot].set_config(config)
+                    self._record_profile(current_slot, profile_name)
+
+    def _record_profile(self, slot: int, profile_name: Optional[str]) -> None:
+        """Remember which profile was last applied to a slot."""
+        self.profile_names[slot] = profile_name
 
     def _save_profile(self):
         """Save current slot configuration as a profile."""

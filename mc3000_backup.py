@@ -15,7 +15,10 @@ from datetime import datetime
 from typing import Dict, Any, Optional
 
 from mc3000_usb import MC3000USB, MC3000USBError, MC3000PermissionError
-from mc3000_protocol import BATTERY_TYPES, OPERATION_MODES_LI, OPERATION_MODES_NI, OPERATION_MODES_ZN
+from mc3000_protocol import (
+    BATTERY_TYPES, OPERATION_MODES_LI,
+    OPERATION_MODES_NI, OPERATION_MODES_ZN
+)
 
 
 def get_backup_dir() -> Path:

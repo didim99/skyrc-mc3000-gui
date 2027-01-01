@@ -5,6 +5,33 @@
 
 Cross-platform Python GUI for monitoring and controlling the SKYRC MC3000 battery charger.
 
+## What's new in 1.10.0
+
+- **Session export**: "Export..." offers a session folder - one CSV per
+  recorded slot plus a `metadata.json` with the per-slot charger settings,
+  profile and battery names, a legend for every coded value, and device
+  info - next to the classic single-file CSV.
+- **ZIP compression**: a "Compress" checkbox next to the export mode packs
+  the single CSV or the whole session folder (as one root directory) into
+  a zip archive; the uncompressed files are removed afterwards.
+- **Background export**: writing (and compressing) large exports no longer
+  freezes the window.
+- **Slot settings on connect**: the settings of all four slots are read in
+  the background right after connecting, so a session export always has
+  them.
+- **Cycle statistics**: a "Stats" button on every slot card opens a table
+  with one row per continuous charging/discharging phase (time, start/end
+  voltage and current, accumulated capacity and energy) - with the values
+  either as reported by the charger or calculated, and charge/discharge
+  rows tinted green/red. The table can be copied or saved as CSV (with a
+  cycle index column), and "I start" is the current measured after the
+  charger's soft-start ramp instead of the first near-zero sample.
+- **Total elapsed** time of the current record - from the first to the
+  last recorded sample, frozen while no data is recorded - shown in the
+  graphs header.
+- **Battery names**: a text field per slot feeds the session metadata and
+  the statistics dialog title.
+
 ## What's new in 1.9
 
 - **Internal resistance, energy, average voltage** per slot (USB `0x55`
@@ -90,6 +117,46 @@ Or run directly from source:
 ```bash
 python main.py
 ```
+
+### Export Recorded Data
+
+The graphs panel has an "Export..." button with two modes:
+
+- **Session CSV+JSON** (default): creates a folder (default name
+  `mc3000_YYYY-MM-DD_HHMM`) with one CSV file per recorded slot
+  (`slot-1.csv` ... `slot-4.csv`, same format as the single CSV) and a
+  `metadata.json` holding the charger settings of every recorded slot
+  (as last read from the device), the profile name each slot was configured
+  from, the battery name entered in the slot card, the session
+  start/export timestamps, device and firmware info, and the per-slot file
+  names and row counts. Slots whose settings were never
+  read get `null` there. One `value_maps` legend explains every coded
+  value: the `status` column of the CSV files (charging, discharging,
+  ... and error codes from 128 up) and the slot settings codes.
+  The settings of all four slots are read automatically in the background
+  right after connecting, so an export has them even if the Configure
+  dialog was never opened; unread slots (e.g. while the SkyRC app is
+  showing live data) keep `null` and are reported in the status bar.
+  Coded settings values are explained by the `value_maps` legend
+  (battery type, operation mode keyed by battery type code, cycle mode).
+- **Single CSV**: the previous behavior - one file with all slots.
+
+Between the mode selector and the button, a "Compress" checkbox (on by
+default in session mode, off for the single CSV) packs the result into a
+zip archive instead: the single CSV as one file, the session as one root
+folder holding the CSVs and metadata.json.
+
+The file writing runs in a background thread, so exporting a long session
+(up to 48 h per slot) does not freeze the window.
+
+### Cycle Statistics
+
+Every slot card has a "Stats" button (top right, under the slot title).
+It opens a table with one row per continuous charging or discharging phase
+of the current program run: phase time, start and end voltage, start and
+end current (discharge shown negative), and the capacity and energy
+accumulated in that phase. The dialog shows a snapshot - press Refresh to
+recompute after charging continued.
 
 ### Command-line Tools
 

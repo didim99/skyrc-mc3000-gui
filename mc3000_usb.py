@@ -8,7 +8,6 @@ Uses hidapi library for cross-platform support.
 import time
 import threading
 import platform
-import os
 from typing import Optional, List, Any, Tuple
 import logging
 
@@ -35,7 +34,7 @@ from mc3000_protocol import (
     get_error_description,
     SlotData,
     SlotSettings,
-    SystemSettings,
+    SystemSettings
 )
 
 logger = logging.getLogger(__name__)
