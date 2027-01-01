@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QMessageBox,
 )
-from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtCore import Qt, QThread, Signal
 
 import numpy as np
 import pyqtgraph as pg
@@ -456,23 +456,20 @@ class GraphTabWidget(QTabWidget):
         # the tabs and the export controls (overlay child of this widget)
         self.elapsed_label = QLabel("Total elapsed: 0:00:00", self)
         self.elapsed_label.hide()
-        self._elapsed_timer = QTimer(self)
-        self._elapsed_timer.setInterval(1000)
-        self._elapsed_timer.timeout.connect(self._update_elapsed_label)
-        self._elapsed_timer.start()
-
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._update_elapsed_label()
 
     def _update_elapsed_label(self):
-        """Elapsed time since the first recorded sample of any slot."""
-        starts = [h.start_time for h in self.histories
-                  if h.start_time is not None]
-        if not starts:
+        """Total time of the current record: from the first to the last
+        recorded sample - it only grows while data is being recorded."""
+        active = [h for h in self.histories if len(h)]
+        if not active:
             self.elapsed_label.hide()
             return
-        elapsed = time.time() - min(starts)
+        start = min(h.start_time for h in active)
+        last = max(h.get_arrays()['wall'][-1] for h in active)
+        elapsed = last - start
         self.elapsed_label.setText(f"Total elapsed: {format_hms(elapsed)}")
         self.elapsed_label.adjustSize()
         bar = self.tabBar()

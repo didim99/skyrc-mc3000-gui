@@ -464,9 +464,14 @@ def test_total_elapsed_label(monkeypatch):
         widget.update_data(0, make(1, cap=i, t=i))
     widget._update_elapsed_label()
     assert widget.elapsed_label.isVisible()
-    # Jump the clock to a fixed point 999 s after the first sample
+    # 3 samples one second apart: record time, not wall-clock time
+    assert widget.elapsed_label.text() == "Total elapsed: 0:00:02"
+    # Recording stops: the clock moves on, the record time must not
     monkeypatch.setattr("time.time", lambda: 2000.0)
     widget._update_elapsed_label()
+    assert widget.elapsed_label.text() == "Total elapsed: 0:00:02"
+    # A new sample (wall time 2000) grows the record time again
+    widget.update_data(0, make(1, cap=9, t=9))
     assert widget.elapsed_label.text() == "Total elapsed: 0:16:39"
 
 

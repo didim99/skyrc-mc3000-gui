@@ -26,7 +26,8 @@ Cross-platform Python GUI for monitoring and controlling the SKYRC MC3000 batter
   rows tinted green/red. The table can be copied or saved as CSV (with a
   cycle index column), and "I start" is the current measured after the
   charger's soft-start ramp instead of the first near-zero sample.
-- **Total elapsed** time since the first recorded sample, shown in the
+- **Total elapsed** time of the current record - from the first to the
+  last recorded sample, frozen while no data is recorded - shown in the
   graphs header.
 - **Battery names**: a text field per slot feeds the session metadata and
   the statistics dialog title.
