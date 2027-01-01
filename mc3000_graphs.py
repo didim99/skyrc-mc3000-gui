@@ -10,7 +10,7 @@ per-slot tabs. It can be exported as CSV.
 """
 
 import time
-from typing import Optional, Dict, List
+from typing import Callable, Optional, Dict, List
 
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTabWidget,
@@ -25,7 +25,7 @@ from mc3000_protocol import (
     SlotData, STATUS_CHARGING, STATUS_DISCHARGING,
     STATUS_RESTING, STATUS_FINISHED
 )
-from mc3000_export import ExportBar, write_csv_file
+from mc3000_export import ExportBar
 from mc3000_stats import format_hms
 
 # Configure pyqtgraph
@@ -317,11 +317,9 @@ class GraphTabWidget(QTabWidget):
     """Tabbed widget containing the combined view and one tab per slot."""
 
     def __init__(self, parent: Optional[QWidget] = None, max_points: int = DEFAULT_MAX_POINTS,
-                 session_info_provider=None):
+                 session_info_provider: Optional[Callable[[], Dict]] = None):
         super().__init__(parent)
         self.histories: List[SlotDataHistory] = [SlotDataHistory(max_points) for _ in range(4)]
-        # Callable returning a session_info dict for write_session_export()
-        self.session_info_provider = session_info_provider
 
         self.multi_graph = MultiSlotGraphWidget(self.histories)
         self.multi_graph.clear_btn.clicked.connect(self.clear_all_data)
@@ -412,7 +410,3 @@ class GraphTabWidget(QTabWidget):
             h.clear()
         self._refresh_visible()
         self._update_elapsed_label()
-
-    def export_csv(self, path: str) -> int:
-        """Write all slot histories to one CSV file. Returns row count."""
-        return write_csv_file(path, self.histories)

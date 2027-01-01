@@ -267,7 +267,7 @@ class SlotSettingsWorker(QThread):
         super().__init__(parent)
         self._usb = usb
 
-    def run(self):
+    def run(self) -> None:
         from mc3000_config import read_slot_settings_all
         try:
             result = read_slot_settings_all(self._usb)
@@ -1154,7 +1154,7 @@ class MainWindow(QMainWindow):
         self.usb_poll_worker.poll_error.connect(self._on_usb_poll_error)
         self.usb_poll_worker.start()
 
-    def _start_settings_worker(self):
+    def _start_settings_worker(self) -> None:
         """Read all slot settings in the background for the export metadata."""
         if self._settings_worker is not None and self._settings_worker.isRunning():
             return

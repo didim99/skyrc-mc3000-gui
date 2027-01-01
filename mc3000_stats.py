@@ -10,9 +10,11 @@ HistorySnapshot.
 """
 
 from dataclasses import dataclass
+
+import numpy as np
 from io import StringIO
 import csv
-from typing import List
+from typing import List, Optional
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor, QPalette
@@ -20,9 +22,9 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog,
     QFileDialog, QHBoxLayout, QMessageBox,
     QPushButton, QTableWidget, QTableWidgetItem,
-    QVBoxLayout, QLabel
+    QVBoxLayout, QLabel, QWidget
 )
-from mc3000_export import default_export_name
+from mc3000_export import HistorySource, default_export_name
 from mc3000_protocol import STATUS_CHARGING, STATUS_DISCHARGING
 
 # A phase starts with a soft-start ramp: the current climbs from ~0 to its
@@ -50,7 +52,7 @@ class PhaseStats:
     work_time_s: float
 
 
-def compute_phase_stats(history) -> List[PhaseStats]:
+def compute_phase_stats(history: HistorySource) -> List[PhaseStats]:
     """Compute one PhaseStats per continuous charging/discharging run.
 
     The charger resets its cumulative capacity/energy counter when a new
@@ -123,7 +125,8 @@ def _num(value) -> float:
     return v if v == v else 0.0
 
 
-def _estimated_start_current(current, start: int, end: int) -> float:
+def _estimated_start_current(current: "np.ndarray",
+                             start: int, end: int) -> float:
     """Current after the soft-start ramp (the first sample that reaches
     SOFT_START_FRACTION of the phase's peak)."""
     peak = max((abs(float(current[i])) for i in range(start, end + 1)), default=0.0)
@@ -168,7 +171,9 @@ class CycleStatsDialog(QDialog):
         "dark": {"chg": QColor(42, 75, 42), "dchg": QColor(84, 46, 46)},
     }
 
-    def __init__(self, slot_number: int, history, battery_name=None, parent=None):
+    def __init__(self, slot_number: int, history: HistorySource,
+                 battery_name: Optional[str] = None,
+                 parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.slot_number = slot_number
         self._history = history
@@ -184,7 +189,7 @@ class CycleStatsDialog(QDialog):
             title += f" - {self._battery_name}"
         self.setWindowTitle(title)
 
-    def set_battery_name(self, battery_name):
+    def set_battery_name(self, battery_name: Optional[str]) -> None:
         """Update the battery name shown in the title."""
         self._battery_name = (battery_name or "").strip()
         self._update_title()

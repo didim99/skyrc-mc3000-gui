@@ -4,8 +4,8 @@ MC3000 Slot Configuration
 Dialog and data structures for configuring MC3000 charger slots.
 """
 
-from dataclasses import dataclass, field
-from typing import Optional, List, Dict, Any
+from dataclasses import dataclass
+from typing import Optional, List, Dict, TYPE_CHECKING
 from enum import IntEnum
 
 from PySide6.QtWidgets import (
@@ -18,6 +18,9 @@ from PySide6.QtCore import Qt, Signal
 from mc3000_protocol import BATTERY_TYPES, OPERATION_MODES_BY_BATTERY, SlotSettings
 
 import logging
+
+if TYPE_CHECKING:
+    from mc3000_usb import MC3000USB
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +68,7 @@ def restart_voltage_is_off(battery_type: int, mv: int) -> bool:
     return not (rng[0] <= mv <= rng[1])
 
 
-def read_slot_settings_all(usb) -> List[Optional[SlotSettings]]:
+def read_slot_settings_all(usb: "MC3000USB") -> List[Optional[SlotSettings]]:
     """Read the settings of all four slots.
 
     Gives up quickly on silent slots (the charger does not answer USB while

@@ -13,7 +13,10 @@ import tempfile
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Optional, Protocol, Sequence
+from typing import (
+    Any, Callable, Dict, Iterable, Optional,
+    Protocol, Sequence, Tuple
+)
 
 import numpy as np
 from PySide6.QtCore import QThread, Signal
@@ -103,7 +106,8 @@ class ExportWorker(QThread):
     done = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, func, parent=None):
+    def __init__(self, func: Callable[[], Any],
+                 parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.func = func
         self.result = None
@@ -118,7 +122,8 @@ class ExportWorker(QThread):
             self.failed.emit(str(e))
 
 
-def default_export_name(slot_number=None, battery_name=None) -> str:
+def default_export_name(slot_number: Optional[int] = None,
+                        battery_name: Optional[str] = None) -> str:
     """Default export file base name, shared by every export dialog.
 
     Global exports use the plain stamp; per-slot exports append the slot
@@ -170,7 +175,7 @@ def write_csv_file(path: str, histories: Sequence[HistorySource]) -> int:
     return rows
 
 
-def _slot_timestamps(history: HistorySource) -> tuple:
+def _slot_timestamps(history: HistorySource) -> Tuple[str, str]:
     """First and last sample timestamp of a non-empty history (ISO strings)."""
     arrays = history.get_arrays()
     n = len(history)
@@ -244,7 +249,8 @@ def write_session_export(dir_path: str, histories: Sequence[HistorySource],
     return metadata
 
 
-def _zip_entries(zip_path: str, entries) -> None:
+def _zip_entries(zip_path: str,
+                 entries: Iterable[Tuple[Path, str]]) -> None:
     """Write (absolute path, archive name) pairs into a zip archive."""
     with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zf:
         for path, arcname in entries:
@@ -298,14 +304,16 @@ class ExportBar(QWidget):
     bar never touches the plots themselves.
     """
 
-    def __init__(self, histories, session_info_provider=None, parent=None):
+    def __init__(self, histories: Sequence[HistorySource],
+                 session_info_provider: Optional[Callable[[], Dict]] = None,
+                 parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.histories = histories
         self.session_info_provider = session_info_provider
         # Background export worker (kept as attribute while it runs)
         self._export_worker: Optional[ExportWorker] = None
         self._export_title = ""
-        self._export_describe = None
+        self._export_describe: Optional[Callable[[Any], str]] = None
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(6, 0, 0, 0)
@@ -392,7 +400,8 @@ class ExportBar(QWidget):
                 lambda: write_session_export(path, snapshots, info),
                 lambda metadata: self._describe_session_export(metadata, path))
 
-    def _start_export(self, title: str, func, describe) -> None:
+    def _start_export(self, title: str, func: Callable[[], Any],
+                      describe: Callable[[Any], str]) -> None:
         """Run func in a background thread; describe(result) builds the
         success message on the GUI thread."""
         if self._export_worker is not None:
@@ -407,7 +416,7 @@ class ExportBar(QWidget):
         self._export_worker = worker
         worker.start()
 
-    def _on_export_done(self, result) -> None:
+    def _on_export_done(self, result: Any) -> None:
         worker, self._export_worker = self._export_worker, None
         if worker is None:
             return
