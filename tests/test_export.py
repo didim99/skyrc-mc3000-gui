@@ -20,11 +20,12 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from mc3000_config import read_slot_settings_all
 from mc3000_gui import SlotSettingsWorker
-from mc3000_graphs import (
-    SlotDataHistory, HistorySnapshot, ExportWorker,
-    GraphTabWidget, write_csv_file, write_csv_zip,
+from mc3000_export import (
+    HistorySnapshot, ExportWorker, default_export_name,
+    write_csv_file, write_csv_zip,
     write_session_export, write_session_zip,
 )
+from mc3000_graphs import SlotDataHistory, GraphTabWidget
 from mc3000_backup import slot_settings_to_dict
 
 
@@ -328,18 +329,18 @@ def test_widget_export_runs_async_and_reenables(monkeypatch, tmp_path):
     for i in range(2):
         widget.update_data(0, make(1, t=i))
     out = tmp_path / "session"
-    widget._start_export(
+    widget.export_bar._start_export(
         "Export Session",
         lambda: write_session_export(str(out), widget.histories),
         lambda metadata: f"done {len(metadata['slots'])}",
     )
-    assert not widget.export_btn.isEnabled()
+    assert not widget.export_bar.export_btn.isEnabled()
     for _ in range(200):
-        if widget.export_btn.isEnabled():
+        if widget.export_bar.export_btn.isEnabled():
             break
         app.processEvents()
-    assert widget.export_btn.isEnabled()
-    assert widget.export_mode_combo.isEnabled()
+    assert widget.export_bar.export_btn.isEnabled()
+    assert widget.export_bar.mode_combo.isEnabled()
     assert boxes and "done 1" in boxes[0][2]
     assert (out / "metadata.json").exists()
 
@@ -427,12 +428,12 @@ def test_write_session_zip_has_one_root_dir(tmp_path):
 def test_compress_checkbox_follows_mode():
     app = QApplication.instance() or QApplication([])
     widget = GraphTabWidget()
-    assert widget.compress_check.isChecked()  # session default
-    widget.export_mode_combo.setCurrentIndex(1)
-    assert not widget.compress_check.isChecked()  # single CSV default
-    widget.compress_check.setChecked(True)  # user override stays until switch
-    widget.export_mode_combo.setCurrentIndex(0)
-    assert widget.compress_check.isChecked()
+    assert widget.export_bar.compress_check.isChecked()  # session default
+    widget.export_bar.mode_combo.setCurrentIndex(1)
+    assert not widget.export_bar.compress_check.isChecked()  # single CSV default
+    widget.export_bar.compress_check.setChecked(True)  # user override stays until switch
+    widget.export_bar.mode_combo.setCurrentIndex(0)
+    assert widget.export_bar.compress_check.isChecked()
 
 
 class FakeClock:

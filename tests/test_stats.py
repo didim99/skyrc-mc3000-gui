@@ -12,9 +12,10 @@ from PySide6.QtWidgets import QApplication
 
 from mc3000_protocol import SlotData
 from mc3000_graphs import SlotDataHistory
+from mc3000_export import default_export_name
 from mc3000_stats import (
     compute_phase_stats, format_hms,
-    default_export_name, CycleStatsDialog
+    CycleStatsDialog
 )
 
 

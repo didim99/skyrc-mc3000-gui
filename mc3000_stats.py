@@ -10,7 +10,6 @@ HistorySnapshot.
 """
 
 from dataclasses import dataclass
-from datetime import datetime
 from io import StringIO
 import csv
 from typing import List
@@ -23,6 +22,7 @@ from PySide6.QtWidgets import (
     QPushButton, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QLabel
 )
+from mc3000_export import default_export_name
 
 # Status codes that make up a phase (see mc3000_protocol.STATUS_CODES)
 STATUS_CHARGING = 1
@@ -137,22 +137,6 @@ def _estimated_start_current(current, start: int, end: int) -> float:
         if abs(float(current[i])) >= threshold:
             return float(current[i])
     return float(current[start])
-
-
-def default_export_name(slot_number=None, battery_name=None) -> str:
-    """Default export file base name, shared by every export dialog.
-
-    Global exports use the plain stamp; per-slot exports append the slot
-    number and the (sanitized) battery name: mc3000_2027-01-01_1547_2_Cell.
-    """
-    base = f"mc3000_{datetime.now():%Y-%m-%d_%H%M}"
-    if slot_number is not None:
-        base += f"_{slot_number + 1}"
-        name = (battery_name or "").strip()
-        name = "".join(c if c not in '\\/:*?"<>|' else "_" for c in name)
-        if name:
-            base += f"_{name}"
-    return base
 
 
 def format_hms(seconds: float) -> str:
