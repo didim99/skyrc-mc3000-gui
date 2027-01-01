@@ -19,16 +19,9 @@ from pathlib import Path
 from typing import Optional, Dict, List, Sequence, Union
 
 from PySide6.QtWidgets import (
-    QWidget,
-    QVBoxLayout,
-    QHBoxLayout,
-    QTabWidget,
-    QComboBox,
-    QLabel,
-    QCheckBox,
-    QPushButton,
-    QFileDialog,
-    QMessageBox,
+    QWidget, QVBoxLayout, QHBoxLayout, QTabWidget,
+    QComboBox, QLabel, QCheckBox, QPushButton,
+    QFileDialog, QMessageBox
 )
 from PySide6.QtCore import Qt, QThread, Signal
 
@@ -37,7 +30,7 @@ import pyqtgraph as pg
 
 from mc3000_protocol import (
     SlotData, STATUS_CODES, ERROR_CODES, BATTERY_TYPES,
-    OPERATION_MODES_BY_BATTERY, CYCLE_MODES,
+    OPERATION_MODES_BY_BATTERY, CYCLE_MODES
 )
 from mc3000_stats import format_hms, default_export_name
 

@@ -13,25 +13,16 @@ from dataclasses import dataclass
 from datetime import datetime
 from io import StringIO
 import csv
-from typing import List, Optional
+from typing import List
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor, QPalette
 from PySide6.QtWidgets import (
-    QAbstractItemView,
-    QComboBox,
-    QDialog,
-    QFileDialog,
-    QHBoxLayout,
-    QMessageBox,
-    QPushButton,
-    QTableWidget,
-    QTableWidgetItem,
-    QVBoxLayout,
-    QLabel,
+    QAbstractItemView, QComboBox, QDialog,
+    QFileDialog, QHBoxLayout, QMessageBox,
+    QPushButton, QTableWidget, QTableWidgetItem,
+    QVBoxLayout, QLabel
 )
-
-from mc3000_protocol import SlotData  # noqa: F401  (type reference in docstrings)
 
 # Status codes that make up a phase (see mc3000_protocol.STATUS_CODES)
 STATUS_CHARGING = 1

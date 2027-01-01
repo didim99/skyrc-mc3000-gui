@@ -2,7 +2,7 @@
 """Debug script to show raw data from MC3000."""
 
 from mc3000_usb import MC3000USB
-from mc3000_protocol import cmd_query_slot, cmd_take_mtu, cmd_get_system_settings
+from mc3000_protocol import cmd_take_mtu, cmd_get_system_settings
 import time
 
 def main():

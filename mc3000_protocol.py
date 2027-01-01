@@ -7,7 +7,6 @@ Protocol constants and data structures for SKYRC MC3000 battery charger.
 
 from dataclasses import dataclass
 from typing import Optional
-import struct
 
 # USB Device Constants
 VENDOR_ID = 0x0000

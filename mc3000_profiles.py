@@ -8,12 +8,10 @@ import json
 import os
 from pathlib import Path
 from typing import Dict, List, Optional, Any
-from dataclasses import dataclass, asdict
 
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QListWidget, QListWidgetItem,
-    QPushButton, QLabel, QLineEdit, QMessageBox, QGroupBox,
-    QFormLayout, QWidget, QInputDialog,
+    QPushButton, QLabel, QMessageBox, QGroupBox, QFormLayout
 )
 from PySide6.QtCore import Qt, Signal
 

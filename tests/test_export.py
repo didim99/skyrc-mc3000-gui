@@ -21,14 +21,9 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from mc3000_config import read_slot_settings_all
 from mc3000_gui import SlotSettingsWorker
 from mc3000_graphs import (
-    SlotDataHistory,
-    HistorySnapshot,
-    ExportWorker,
-    GraphTabWidget,
-    write_csv_file,
-    write_csv_zip,
-    write_session_export,
-    write_session_zip,
+    SlotDataHistory, HistorySnapshot, ExportWorker,
+    GraphTabWidget, write_csv_file, write_csv_zip,
+    write_session_export, write_session_zip,
 )
 from mc3000_backup import slot_settings_to_dict
 

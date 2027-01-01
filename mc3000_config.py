@@ -9,10 +9,9 @@ from typing import Optional, List, Dict, Any
 from enum import IntEnum
 
 from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QGridLayout,
-    QLabel, QComboBox, QSpinBox, QDoubleSpinBox,
-    QPushButton, QGroupBox, QTabWidget, QWidget,
-    QMessageBox, QFormLayout, QCheckBox, QInputDialog, QApplication,
+    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
+    QSpinBox, QPushButton, QGroupBox, QTabWidget, QWidget,
+    QMessageBox, QFormLayout, QInputDialog, QApplication
 )
 from PySide6.QtCore import Qt, Signal
 

@@ -16,7 +16,7 @@ import sys
 import time
 import logging
 import asyncio
-from typing import Optional, List, Union
+from typing import Optional, List
 
 from PySide6.QtWidgets import (
     QApplication,
@@ -32,7 +32,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QGroupBox,
     QMessageBox,
-    QProgressBar,
     QStatusBar,
     QSplitter,
     QCheckBox,
@@ -43,11 +42,11 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QDialogButtonBox,
 )
-from PySide6.QtCore import Qt, QTimer, Signal, QThread, Slot
-from PySide6.QtGui import QFont, QPalette, QColor
+from PySide6.QtCore import Qt, Signal, QThread, Slot
+from PySide6.QtGui import QFont, QColor
 
 from mc3000_usb import MC3000USB, MC3000USBError, MC3000PermissionError
-from mc3000_protocol import SlotData, SlotSettings, STATUS_CODES
+from mc3000_protocol import SlotData, SlotSettings
 from mc3000_start import plan_start, ACTIVE, EMPTY_SLOT_MV
 from mc3000_theme import ThemeManager, THEME_MODES, THEME_LABELS
 
