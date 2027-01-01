@@ -341,6 +341,7 @@ class GraphTabWidget(QTabWidget):
         # the tabs and the export controls (overlay child of this widget)
         self.elapsed_label = QLabel("Total elapsed: 0:00:00", self)
         self.elapsed_label.hide()
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._update_elapsed_label()
@@ -411,8 +412,6 @@ class GraphTabWidget(QTabWidget):
             h.clear()
         self._refresh_visible()
         self._update_elapsed_label()
-
-    # --- CSV export (widget API) ------------------------------------
 
     def export_csv(self, path: str) -> int:
         """Write all slot histories to one CSV file. Returns row count."""
