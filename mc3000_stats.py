@@ -23,10 +23,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QLabel
 )
 from mc3000_export import default_export_name
-
-# Status codes that make up a phase (see mc3000_protocol.STATUS_CODES)
-STATUS_CHARGING = 1
-STATUS_DISCHARGING = 2
+from mc3000_protocol import STATUS_CHARGING, STATUS_DISCHARGING
 
 # A phase starts with a soft-start ramp: the current climbs from ~0 to its
 # plateau over a few seconds. "I start" is the current at the end of that

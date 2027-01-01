@@ -21,7 +21,10 @@ from PySide6.QtCore import Qt
 import numpy as np
 import pyqtgraph as pg
 
-from mc3000_protocol import SlotData
+from mc3000_protocol import (
+    SlotData, STATUS_CHARGING, STATUS_DISCHARGING,
+    STATUS_RESTING, STATUS_FINISHED
+)
 from mc3000_export import ExportBar, write_csv_file
 from mc3000_stats import format_hms
 
@@ -36,8 +39,7 @@ SLOT_COLORS = [
     (214, 39, 40),    # Red
 ]
 
-ACTIVE_STATUSES = (1, 2, 3)
-STATUS_FINISHED = 4
+ACTIVE_STATUSES = (STATUS_CHARGING, STATUS_DISCHARGING, STATUS_RESTING)
 
 # 48 hours at one sample per second
 DEFAULT_MAX_POINTS = 48 * 3600

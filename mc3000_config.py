@@ -17,6 +17,10 @@ from PySide6.QtCore import Qt, Signal
 
 from mc3000_protocol import BATTERY_TYPES, OPERATION_MODES_BY_BATTERY, SlotSettings
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 # Try to import profiles module
 try:
     from mc3000_profiles import ProfileManager, ProfileDialog
@@ -76,8 +80,9 @@ def read_slot_settings_all(usb) -> List[Optional[SlotSettings]]:
             settings = usb.get_slot_settings(i, tries=1 if failures else 2)
             if settings:
                 result[i] = settings
-        except Exception:
-            pass  # Continue with other slots
+        except Exception as e:
+            logger.warning("Slot %d settings could not be read: %s", i, e)
+            # Continue with other slots
         if result[i] is None:
             failures += 1
     return result
